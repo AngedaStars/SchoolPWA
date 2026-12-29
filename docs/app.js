@@ -566,7 +566,7 @@ const Cloud = (() => {
     const token = c.session.access_token;
     let factor = info?.factors?.find(f => f.status === 'verified' && f.factor_type === 'totp');
     const fresh = !factor;
-    if (fresh && !enroll) return;
+    if (fresh && !enroll) throw new Error('No active authenticator found. Refresh and try again.');
     if (fresh && info?.factors?.some(f => f.status === 'verified'))
       throw new Error('Use an account with authenticator app verification. Ask the school administrator for help.');
     if (fresh) factor = await request(c, '/auth/v1/factors', {
@@ -578,6 +578,7 @@ const Cloud = (() => {
       for (let attempt=0; attempt<3; attempt++) {
         const code = await askCode(fresh ? factor.totp.secret : null, attempt ? retry : '');
         if (!code) throw new Error('Two-step verification cancelled.');
+        if(!c.session || c.session.access_token!==token)throw Error('Your session changed. Please try again.');
         const challenge = await request(c, route + '/challenge', {}, token);
         try {
           const elevated = await request(c, route + '/verify', {challenge_id:challenge.id, code}, token);
@@ -631,6 +632,31 @@ const Cloud = (() => {
         await request(c, '/auth/v1/logout?scope=local', null, c.session.access_token).catch(() => {});
         throw err;
       }
+    },
+    async authenticatorStatus(){
+      const c=await session();
+      const info=await request(c,'/auth/v1/user',null,c.session.access_token,'GET');
+      if(active!==c)throw Error('This session has ended.');
+      const verified=(info?.factors||[]).filter(f=>f.status==='verified');
+      if(!verified.length)return {enabled:false};
+      const available=verified.length===1&&verified[0].factor_type==='totp'&&verified[0].id;
+      return {enabled:true,canRemove:!!available};
+    },
+    async turnOffAuthenticator(){
+      const c=await session();
+      const info=await request(c,'/auth/v1/user',null,c.session.access_token,'GET');
+      if(active!==c)throw Error('This session has ended.');
+      const list=(info?.factors||[]).filter(f=>f.status==='verified');
+      if(list.length!==1||list[0].factor_type!=='totp'||!list[0].id)
+        throw Error('The authenticator settings have changed. Contact the school office for help.');
+      const factorId=list[0].id;
+      await verify(c,info,false);
+      if(active!==c)throw Error('This session has ended.');
+      const current=await run('load');
+      if(active!==c||current?.user?.mfaRequired!==false)
+        throw Error('Two-step verification is required on this account. Contact the school office.');
+      await request(c,'/auth/v1/factors/'+encodeURIComponent(factorId),null,c.session.access_token,'DELETE');
+      if(active!==c)throw Error('This session has ended.');
     },
     async enroll(){
       const c=await session();
@@ -4877,7 +4903,7 @@ function logOut(message=''){
  closeModal();closeMenu();for(const d of document.querySelectorAll('dialog[open]'))d.close('cancel');
  setContents($('#print'));$('#toast').hidden=true;$('#toast').textContent='';document.body.classList.remove('shown','collapsed','saving','school-open');
  $('#app').className='atgate';$('#app').innerHTML='<main class="empty">Signing out…</main>';document.title='Angeda Stars';
- if(wasCloud)PhoneAlerts.signOut(!message).then(()=>Cloud.logout()).finally(()=>{try{sessionStorage.setItem(exitKey(),message==='Signed out after 20 minutes of inactivity.'?'idle':'out')}catch{}location.reload()});
+ if(wasCloud)PhoneAlerts.signOut(!message).then(()=>Cloud.logout()).finally(()=>{try{sessionStorage.setItem(exitKey(),message==='Signed out after 20 minutes of inactivity.'?'idle':message==='Two-step verification is off.'?'factor-off':'out')}catch{}location.reload()});
  else {ending=false;loginScreen(message)}
 }
 window.addEventListener('angeda-auth-expired',()=>{if(mode==='cloud')logOut('Your school session ended. Please sign in again.')});
@@ -4978,15 +5004,40 @@ async function dispatch(code){
  case 'loginhelp':modal('Sign-in help',`<div class="notice stack">
  <h3>Signing in</h3><p>Students must enter the student ID on their school record and their password. Email and phone sign-in are unavailable for students.</p><p>Parents and staff use their school ID, registered phone number or existing email with their password. Ugandan mobile numbers can start with 07 or +2567. Ask the school office for your ID or to update a phone number.</p>
  <div>${action('probe','Check connection','Cloud')}<p id="connectionStatus" role="status"></p></div>
- <h3>Do I need an authenticator?</h3><p>Two-step verification is optional unless you have enabled it or the school requires it for your individual account. To set it up, choose Settings → Two-step verification. Enter the long setup key in your authenticator app. Enter the six-digit code from that app here.</p>
+ <h3>Do I need an authenticator?</h3><p>Two-step verification is optional unless you have enabled it or the school requires it for your individual account. To turn it on or off, choose Settings → Two-step verification. Turning it off requires a fresh code. Enter the long setup key in your authenticator app. Enter the six-digit code from that app here.</p>
  <h3>Forgot your password or lost your authenticator?</h3><p>After verifying your identity, the school administrator can reset a forgotten password. This leaves two-step verification in place. Contact the school office in Nakawuka for help with an authenticator. To change your own password, sign in and open Settings → Change password. Never share a password, setup key or verification code.</p>
  <h3>Missing a class or student?</h3><p>Ask the administrator to verify your role and any class or pupil links under Settings → Manage access.</p>
  ${action('close','Back to sign in','ChevronLeft','btn primary')}</div>`);break;
  case 'privacy':case 'cookies':policy(cmd);break;
  case 'secure':{
-   confirmDo('Two-step verification','Have your authenticator ready. Once enabled, a six-digit code will be required at sign-in. Keep your setup key private and store a recovery copy securely.',async()=>{
-     closeModal();const who=user;try{const status=await Cloud.enroll();if(who===user){user.passwordOnly=false;$('#mfaReminder')?.remove();toast(status)}}catch(e){if(who===user)toast(e.message)}
-   },'Continue');break
+   const who=user;
+   const loading=action('close','Cancel');
+   modal('Two-step verification','<p id="factorStatus" role="status">Checking your account…</p>'+loading);
+   const banner=$('#factorStatus');
+   try{
+     const status=await Cloud.authenticatorStatus();
+     if(who!==user||!banner.isConnected||!$('#dialog').open)return;
+     const off=status.enabled;
+     if(off&&(!status.canRemove||who.mfaRequired!==false)){
+       banner.textContent=who.mfaRequired?'Two-step verification is on and is required for your individual account. Contact the school office to review this setting.':'Two-step verification is on. Contact the school office for help changing your authenticator.';
+       return;
+     }
+     const detail=off?'Two-step verification is on. To turn it off, enter a fresh code from your authenticator. Wait for the next code if you just signed in. You will be signed out. Your next sign-in will use only your password.':'Two-step verification is off. If you turn it on, add the long setup key to your authenticator app. Enter the six-digit code it generates here. Keep a private copy of your key.';
+     confirmDo('Two-step verification',detail,async()=>{
+       if(user!==who||enforceIdle())return;
+       closeModal();
+       try{
+         if(off){
+           await Cloud.turnOffAuthenticator();
+           if(who===user)logOut('Two-step verification is off.');
+         }else{
+           const result=await Cloud.enroll();
+           if(who===user){user.passwordOnly=false;$('#mfaReminder')?.remove();toast(result)}
+         }
+       }catch(e){if(who===user)toast(e.message)}
+     },off?'Turn off':'Turn on',off);
+   }catch(e){if(who===user&&banner.isConnected)banner.textContent=e.message}
+   break
  }
 
  case 'probe':{
@@ -5062,7 +5113,7 @@ async function init(){
 
  if(location.search||location.hash){try{history.replaceState(null,'',location.pathname)}catch{}}
  let exit='';
- try{const state=sessionStorage.getItem(exitKey());sessionStorage.removeItem(exitKey());exit=state==='idle'?'Signed out after 20 minutes of inactivity.':state==='out'?'You have signed out.':''}catch{}
+ try{const state=sessionStorage.getItem(exitKey());sessionStorage.removeItem(exitKey());exit=state==='idle'?'Signed out after 20 minutes of inactivity.':state==='out'?'You have signed out.':state==='factor-off'?'Two-step verification is off. Sign in with your usual password.':''}catch{}
  loginScreen(PhoneAlerts.pending()?'Sign in to open the school noticeboard.':exit);
 }
 init().catch(()=>{loginScreen('Please reload to open the school portal.')});

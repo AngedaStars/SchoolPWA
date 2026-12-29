@@ -17,7 +17,7 @@ function mock({role='admin',enrolled=false,required=false,code,answers=[code],de
     if(path==='/rest/v1/rpc/angeda_workspace'){
       if(deny)return reply({code:'rejected'},403);
       if((required||factors.some(f=>f.status==='verified'))&&token!=='Bearer verified')return reply({code:'PT428'},428);
-      return reply({user:{id:'member',role,passwordOnly:token!=='Bearer verified'},data:{}});
+      return reply({user:{id:'member',role,mfaRequired:required,passwordOnly:token!=='Bearer verified'},data:{}});
     }
     if(path==='/auth/v1/user')return reply({factors});
     if(path==='/auth/v1/factors'&&options.method==='POST') return reply({id:'new',totp:{secret:'SETUPKEY'}});
@@ -27,6 +27,9 @@ function mock({role='admin',enrolled=false,required=false,code,answers=[code],de
       if(body.code!=='012345'||body.challenge_id!=='issued')return reply({error_code:'mfa_verification_failed'},422);
       if(path.includes('/new/'))factors.push({id:'new',status:'verified',factor_type:'totp'});
       return reply(auth(true));
+    }
+    if(path==='/auth/v1/factors/old'&&options.method==='DELETE'){
+      assert.equal(token,'Bearer verified');factors.splice(0,1);return reply({id:'old'});
     }
     if(path==='/auth/v1/logout'||options.method==='DELETE')return reply({});
     return reply({code:'unexpected'},500);
@@ -81,4 +84,23 @@ function mock({role='admin',enrolled=false,required=false,code,answers=[code],de
     assert(!m.calls.some(c=>c.method==='DELETE'));
   }
   console.log('PASS retry limit and server rate limits end the incomplete session');
+  {
+    const m=mock({enrolled:true,answers:['012345','012-345']});
+    await m.signin();
+    assert((await m.cloud.authenticatorStatus()).canRemove);
+    await m.cloud.turnOffAuthenticator();
+    assert.equal(m.calls.filter(c=>c.path.endsWith('/verify')).length,2);
+    assert.equal(m.calls.filter(c=>c.method==='DELETE').length,1);
+    assert.equal((await m.cloud.authenticatorStatus()).enabled,false);
+    await m.cloud.logout();assert((await m.signin()).user.passwordOnly);
+    assert.equal(m.prompts.length,2);
+  }
+  console.log('PASS voluntary removal requires verification and permits password-only sign-in afterwards');
+  for(const test of [{answers:['012345',null]},{answers:['012345','012345'],required:true},{answers:['012345','999999']},{answers:['012345','234567','234567','234567']}]){
+    const m=mock({...test,enrolled:true});
+    await m.signin();
+    await assert.rejects(m.cloud.turnOffAuthenticator());
+    assert(!m.calls.some(c=>c.method==='DELETE'));assert((await m.cloud.authenticatorStatus()).enabled);
+  }
+  console.log('PASS cancellation, required flag, rate limits and invalid codes preserve existing verification');
 })().catch(e=>{console.error(e);process.exitCode=1});
