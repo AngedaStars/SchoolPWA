@@ -724,3 +724,52 @@ tbody tr:hover{background:#fff5f3}
 @media(max-width:520px){.phonePrompt .bar{width:100%;justify-content:space-between}.phonePrompt .btn{padding-inline:12px}}
 
 .securityReminder{margin:0 0 16px;border-left:4px solid var(--wine,#811638)}
+@media screen{
+ .apply14{margin:22px 0 0;padding-top:15px;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:center;gap:10px;font-size:.9rem;color:var(--muted);flex-wrap:wrap}
+ .apply14 .gtext{display:inline-flex;gap:6px;align-items:center}
+ #applyPanel .agree14{display:flex;align-items:flex-start;gap:10px;line-height:1.45;font-weight:500}
+ .agree14 input{width:19px;height:19px;min-height:0;flex:0 0 auto}
+ .ref14{font-size:1.6rem;color:var(--blue);letter-spacing:2px}
+ #applyError{color:var(--red)}
+ #applyError:empty{display:none}
+ #supportFiles .btn{white-space:normal;overflow-wrap:anywhere}
+ .modalbody textarea{min-height:78px}
+}
+/* Director's dashboard */
+@media screen{
+ .leadPage,.leadPage form,.leadPage .leadSection,.leadPage .leadFields label,.leadPage .leadFields input,.leadPage .leadFields select,#leadershipResults{min-width:0}
+ .leadFields,.leadCards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+ .leadPage .leadFields>label{display:grid;gap:6px;font-size:.84rem}
+ .leadPage .leadFields :is(input,select){width:100%;max-width:100%;font-size:.92rem}
+ .leadPage small,.leadSection p,.leadIntro{font-size:.83rem;line-height:1.55;color:var(--muted)}
+ .leadPage .leadIntro{margin:13px 1px 0;font-weight:600;overflow-wrap:anywhere}
+ .leadCards>article{display:grid;padding:18px;gap:6px;min-width:0;overflow-wrap:anywhere}
+ .leadCards strong{line-height:1.2;font-size:clamp(1.18rem,2vw,1.7rem);letter-spacing:-.025em}
+ .leadCards article:first-child{background:#781c39;color:#fff}
+ .leadCards article:first-child small{color:#f9e6ed}
+ .leadCards span{font-size:.86rem;font-weight:600}
+ .leadPage .leadSection{margin-top:16px;overflow:hidden}
+ .leadSection h2{padding:16px 18px;font-size:1.02rem;letter-spacing:-.015em}
+ .leadSection p{padding:12px 18px;margin:0}
+ .leadSection :is(th,td){text-align:end;font-variant-numeric:tabular-nums;padding:12px 16px}
+ .leadSection :is(th,td):first-child{text-align:start;white-space:normal;overflow-wrap:anywhere;min-width:116px}
+ .leadRate{display:inline-flex;align-items:center;justify-content:flex-end;gap:9px}
+ .leadRate progress{accent-color:#0d7562;width:65px;height:9px}
+}
+@media screen and (max-width:920px){
+ .leadPage .leadFields,.leadCards{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+ .leadPage .leadFields :is(input,select){font-size:1rem}
+ .leadPage .leadCards article{padding:15px}
+}
+@media screen and (max-width:390px){
+ .leadPage .leadFields,.leadCards{grid-template-columns:minmax(0,1fr)}
+}
+@media print{
+ #print .leadPrint .tablewrap{overflow:visible}
+ #print .leadPrint h2{break-after:avoid;margin:14px 0 5px;font-size:11pt}
+ #print .leadPrint p{font-size:9pt;margin:4px 0}
+ #print .leadPrint tr{break-inside:avoid}
+ #print .leadPrint thead{display:table-header-group}
+ #print .leadPrint :is(td,th){padding:5px;white-space:normal;overflow-wrap:anywhere;font-size:9pt;text-align:right}
+ #print .leadPrint :is(td,th):first-child{text-align:left}
+}

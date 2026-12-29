@@ -82,7 +82,7 @@ assert(css.includes('front.webp?v='+frontVersion+'"'),'Stale school photo versio
 assert(html.includes("form-action 'none'"),'The form security policy is missing');
 const service=js.match(/const SCHOOL_PROJECT=\{"url":"([^"]+)","key":"sb_publishable_[A-Za-z0-9_-]+"\}/);
 assert(service&&/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(service[1]),'Review the school project URL and publishable key');
-const origins = new Set([service[1],'https://pdpo.go.ug','http://www.w3.org']);
+const origins = new Set([service[1],'https://pdpo.go.ug','http://www.w3.org','http://schemas.openxmlformats.org']);
 for(const name of ['app.js','app.css','index.html','sw.js','app.webmanifest','_headers']){
   const source=String(files.get(name)||'');
   for(const [match] of source.matchAll(/https?:\/\/[a-z0-9.\-]+(?::[0-9]+)?/gi))

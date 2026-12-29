@@ -67,6 +67,20 @@ For class teacher printing, use one active teaching record in **Teachers & staff
 
 **Academics → Report cards** opens the selected pupil’s full card. Teachers can see cards for pupils in their assigned classes. Only the assigned class teacher gets the teacher print action, which checks the assignment again. Existing school leadership and family permissions still apply. The school crest appears behind printed documents. Use A4 and hide sample records before printing official documents.
 
+## School review and approval
+
+Public applications are available from **Apply for admission**. In the school profile, set **Online admissions** to **Paused** to stop intake. Review guardian details, supporting documents and class placement in **Students → Applications** before admitting a pupil. A submission creates a pending application only. The form shows the names of real classes. Check that these names do not contain personal information. Keep real submissions on an approved production origin.
+
+Administrators, directors, heads, deputies, nurses and bursars must set up an authenticator at sign-in. Enrol on a trusted device and keep the setup key private. Verify the project owner's recovery arrangements before rolling out staff access. Never share an account to complete an approval.
+
+- A different director reviews fee relief and reversals. If only one director is available, an administrator or bursar should submit requests.
+- Payroll needs a preparer, an independent director and a separate paying bursar. A purchase needs four distinct people to request, approve, receive and record payment. Verify approved rates and opening balances independently. The portal records payments already made.
+- **Academics → Syllabus** tracks targets against completed lesson plans. Configure assessment types and grading before marks are recorded. Rankings start off. Only an administrator or director can enable them with an approval reference.
+- **Director’s overview** displays filtered school totals. Compare the results with the registers and export to Excel, CSV or print. The dashboard excludes sample rows.
+- Review guardian links before posting to the family inbox. SMS and email are drafts. Send urgent messages using the school's established emergency procedure as well.
+
+This release depends on the matching private database changes and admissions service. A change of host requires updating and testing allowed origins in the school services, installation links and phone subscriptions. Follow [GitHub's security guidance](https://docs.github.com/en/pages/getting-started-with-github-pages/securing-your-github-pages-site-with-https) before handling passwords or pupil information.
+
 ## Phone alerts
 
 Install the app from the approved HTTPS address and open it from its icon. On iPhone or iPad, use Safari → Share → Add to Home Screen on iOS or iPadOS 16.4 or later. On each personal device, sign in and choose **Settings → Phone alerts → Enable phone alerts**, then allow notifications. Closing the app or an idle timeout leaves alerts on. To disconnect a device, turn alerts off or sign out manually while online.

@@ -56,10 +56,155 @@ function confirmDo(title,desc,fn,label='Confirm',danger=false){
 function download(name,body,type='text/plain'){
  const a=document.createElement('a');a.href=URL.createObjectURL(body instanceof Blob?body:new Blob([body],{type}));a.download=name.replace(/[^a-zA-Z0-9_ .-]/g,'_');document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),15000)
 }
+// Local spreadsheet export. Text is written as inline text, never as formulas or links.
+function workbookBytes(rows) {
+ const xml = x=>String(x??'').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g,'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+ const ns='http://schemas.openxmlformats.org/',schema=ns+'spreadsheetml/2006/main', rel=ns+'officeDocument/2006/relationships';
+ const head='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+ const relate=arr=>'<Relationships xmlns="'+ns+'package/2006/relationships">'+arr.map(([t,p],i)=>'<Relationship Id="rId'+(i+1)+'" Type="'+rel+'/'+t+'" Target="'+p+'"/>').join('')+'</Relationships>';
+ const col=n=>n<26?String.fromCharCode(65+n):col(Math.floor(n/26)-1)+col(n%26);
+ const widths=[];
+ const body=rows.map((r,i)=>'<row r="'+(i+1)+'">'+r.map((v,j)=>{
+  const numeric=Number.isFinite(v)&&Math.abs(v)<1e15;
+  const a=String(v??''); if(a.length>32767)throw Error('A cell exceeds the Excel text limit. Use CSV.');
+  widths[j]=Math.min(62,Math.max(widths[j]||12,a.length+4));
+  return '<c r="'+col(j)+(i+1)+'" s="'+(!i?1:0)+'" '+(numeric?'t="n"><v>'+v+'</v>':'t="inlineStr"><is><t xml:space="preserve">'+xml(a)+'</t></is>')+'</c>'
+ }).join('')+'</row>').join('');
+ const parts={
+ '[Content_Types].xml':'<Types xmlns="'+ns+'package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'+[['workbook','sheet.main'],['styles','styles'],['worksheets/sheet1','worksheet']].map(([p,t])=>'<Override PartName="/xl/'+p+'.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.'+t+'+xml"/>').join('')+'</Types>',
+ '_rels/.rels':relate([['officeDocument','xl/workbook.xml']]),
+ 'xl/workbook.xml':'<workbook xmlns="'+schema+'" xmlns:r="'+rel+'"><sheets><sheet name="Angeda Stars" sheetId="1" r:id="rId1"/></sheets></workbook>',
+ 'xl/_rels/workbook.xml.rels':relate([['worksheet','worksheets/sheet1.xml'],['styles','styles.xml']]),
+ 'xl/styles.xml':'<styleSheet xmlns="'+schema+'"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><color rgb="FFFFFFFF"/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF801A3B"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf xfId="0" numFmtId="0" fontId="0" fillId="0" borderId="0"><alignment wrapText="1" vertical="top"/></xf><xf xfId="0" numFmtId="0" fontId="1" fillId="2" borderId="0" applyFill="1" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>',
+ 'xl/worksheets/sheet1.xml':'<worksheet xmlns="'+schema+'"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>'+widths.map((w,j)=>'<col min="'+(j+1)+'" max="'+(j+1)+'" width="'+w+'" customWidth="1"/>').join('')+'</cols><sheetData>'+body+'</sheetData>'+(rows.length>1&&widths.length?'<autoFilter ref="A1:'+col(widths.length-1)+rows.length+'"/>':'')+'</worksheet>'
+ };
+ const table=Array.from({length:256},(_,n)=>{for(let i=0;i<8;i++)n=(n&1?0xedb88320:0)^(n>>>1);return n});
+ const u=n=>[n&255,(n>>>8)&255],l=n=>[...u(n),...u(n>>>16)],enc=new TextEncoder();
+ const files=[],index=[]; let offset=0;
+ for(const [path,data] of Object.entries(parts)){
+  const name=enc.encode(path), raw=enc.encode(head+data);let check=-1;
+  for(const b of raw)check=(check>>>8)^table[(check^b)&255];
+  const info=[20,0,0,0,0,0,0,0,33,0,...l(~check),...l(raw.length),...l(raw.length),...u(name.length),0,0];
+  const start=new Uint8Array([80,75,3,4,...info,...name]);
+  files.push(start,raw);
+  index.push(80,75,1,2,20,0,...info,0,0,0,0,0,0,0,0,0,0,...l(offset),...name);
+  offset+=start.length+raw.length;
+ }
+ const n=files.length/2;
+ return [...files,new Uint8Array([...index,80,75,5,6,0,0,0,0,...u(n),...u(n),...l(index.length),...l(offset),0,0])]
+}
+function exportXlsx(filename,rows){
+ if(!user||enforceIdle())return;
+ try{
+  const prefix=canManageSamples()&&includeSamples&&!['finance','accounts','payroll','leadership'].includes(route)?'Samples-visible-':'';
+  download(prefix+filename.replace(/\.(csv|xlsx)$/i,'')+'.xlsx',new Blob(workbookBytes(rows),{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}))
+ }catch(err){toast(err.message)}
+}
+function canFile(k,r){
+ return user&&['head','deputy','director','admin'].includes(user.role)&&['students','admissions'].includes(k)&&sees(k)&&r&&!sampleRow(r)
+}
+async function admissionFiles(k,id){
+ const owner=user,r=byId(k,id);if(!canFile(k,r))return;
+ const current=()=>user===owner&&$('#supportFiles')?.dataset.person===k+':'+id&&$('#dialog').open;
+ const call=(action,data)=>Cloud.secure(action,{kind:k,id,rev:r._rev,...data});
+ modal('Supporting documents','<section class="stack" id="supportFiles" data-person="'+esc(k+':'+id)+'">Loading files…</section>');
+ const show=rows=>{
+  if(!current())return;
+  const box=$('#supportFiles');
+  box.innerHTML='<h3>'+esc(r.name)+'</h3><p class="muted small">Private scans for authorised school leaders. Each upload and view is logged. Only add necessary pages. Saved scans are retained with this record.</p>'+
+    rows.map((f,i)=>'<button class="btn" data-scan="'+i+'">'+icon('FileText')+esc(f.label)+' · '+esc(fmtDate(f.date))+'</button>').join('')+
+    '<div id="scanPreview"></div>'+(can(k)&&rows.length<6?'<form class="stack" id="fileForm"><label>Description<input required name="caption" maxlength="90" placeholder="e.g. Previous school report"></label><label>Scan or photo<input type="file" name="scan" accept="image/jpeg,image/png,image/webp" required></label><button class="btn primary">Save private copy</button></form>':'')+'<div class="actions">'+action('close','Close')+'</div>';
+  for(const btn of box.querySelectorAll('[data-scan]'))btn.onclick=async()=>{
+   if(!current()||enforceIdle())return;
+   btn.disabled=true;
+   try{
+    const row=await call('document-read',{file:rows[Number(btn.dataset.scan)].file});
+    if(!current()||!/^[a-zA-Z0-9+/=]+$/.test(row.jpeg))return;
+    const im=new Image();im.alt=row.label;im.style.width='100%';im.src='data:image/jpeg;base64,'+row.jpeg;setContents($('#scanPreview'),im)
+   }catch(e){if(current())toast(e.message)}finally{btn.disabled=false}
+  };
+  const form=$('#fileForm');
+  if(form)form.onsubmit=async e=>{
+   e.preventDefault();if(!current()||enforceIdle())return;
+   const btn=form.querySelector('button');if(btn.disabled)return;btn.disabled=true;
+   try{
+    const label=form.elements.caption.value.trim();if(!label)throw Error('Enter a description.');
+    const jpeg=(await preparePortrait(form.elements.scan.files[0],true)).split(',')[1];if(!current())return;
+    show(await call('document-store',{label,jpeg}));if(current())toast('Supporting document saved.')
+   }catch(err){if(current())toast(err.message)}finally{btn.disabled=false}
+  }
+ };
+ try{show(await call('document-list',{}))}catch(e){if(current())$('#supportFiles').textContent=e.message}
+}
+async function publicAdmission(){
+ if(user)return;
+ modal('Apply for admission','<div id="applyPanel" class="stack">Checking available classes…</div>',true);
+ const box=$('#applyPanel'),still=()=>box.isConnected&&!user&&$('#dialog').open;
+ try{
+  const {classes,id,stamp,proof,closed}=await Cloud.publicIntake({action:'classes'});
+  if(!still())return;
+  if(closed||!Array.isArray(classes)||!classes.length){box.textContent='Online applications are currently closed. Please contact the school office.';return}
+  box.innerHTML='<p class="small muted">Angeda Stars Nursery &amp; Primary School · Nakawuka</p>'+
+   '<p>Complete one form per child. The school office will review it and contact the guardian. Submitting this form does not confirm a place.</p>'+
+   '<form class="stack" id="intakeForm" autocomplete="off"><div class="formgrid">'+
+   '<label>Child’s full name<input name="pupil" required minlength="2" maxlength="90"></label>'+
+   '<label>Date of birth<input type="date" name="dob" required min="2000-01-01" max="'+dateOffset(-1)+'"></label>'+
+   '<label>Gender<select required name="gender"><option value="">Choose</option><option>Female</option><option>Male</option></select></label>'+
+   '<label>Class requested<select required name="room"><option value="">Choose class</option>'+classes.map(a=>'<option>'+esc(a)+'</option>').join('')+'</select></label>'+
+   '<label>Section<select name="category"><option>Day</option><option>Boarding</option></select></label>'+
+   '<label>Previous school (optional)<input name="previous" maxlength="100"></label>'+
+   '<label>Parent or guardian<input name="guardian" required minlength="2" maxlength="90"></label>'+
+   '<label>Guardian phone number<input type="tel" required maxlength="23" minlength="9" name="phone" placeholder="07… or +256…"></label></div>'+
+   '<input type="text" name="website" tabindex="-1" hidden autocomplete="off"><p class="small muted">We use these details to review your application. They are stored with Supabase and can be read by authorised admissions staff. Contact the office for corrections or deletion requests. Please bring supporting documents for verification. The form expires in 30 minutes.</p>'+
+   '<label class="agree14"><input name="permission" type="checkbox" required>I am authorised to apply for this child and agree to the school processing the details above.</label>'+
+   '<p role="alert" id="applyError"></p><div class="actions">'+action('close','Cancel')+'<button type="submit" class="btn primary">Submit application</button></div></form>';
+  const form=$('#intakeForm');
+  form.onsubmit=async e=>{
+   e.stopPropagation();e.preventDefault();
+   const btn=form.querySelector('[type=submit]');if(btn.disabled||!still())return;
+   const value=Object.fromEntries(new FormData(form));btn.disabled=true;$('#applyError').textContent='Submitting…';
+   try{
+    const reply=await Cloud.publicIntake({action:'apply',id,stamp,proof,consent:value.permission==='on',name:value.pupil,gender:value.gender,category:value.category,room:value.room,dob:value.dob,guardian:value.guardian,phone:value.phone,previous:value.previous,website:value.website});
+    if(!reply.reference)throw Error('Could not confirm the application. Please contact the office.');
+    if(still())box.innerHTML='<h3>Application received</h3><p>Keep this reference for the admissions office.</p><strong class="ref14">'+esc(reply.reference)+'</strong><p>The school will verify the information before deciding on admission.</p><div class="actions">'+action('close','Done','','btn primary')+'</div>';
+   }catch(err){if(still()){$('#applyError').textContent=err.message;btn.disabled=false}}
+  }
+ }catch(err){if(still())box.textContent=err.message}
+}
+// Keep individual balances and names out of messages sent to entire groups.
+function communications14(kind,id){
+ const record=byId(kind,id);if(!record||!sees(kind)||family())return;
+ if(kind==='events'&&can('notices')){
+   const event=record;
+   if(event.classId||!['Families','Everyone','Staff'].includes(event.audience))return toast('Use this event’s calendar audience. A general notice could reach additional people.');
+   return editRecord('notices','',{title:event.title,date:today(),audience:event.audience,sampleNotice:sampleRow(record),details:[event.title,fmtDate(event.date),event.time,event.location,event.details].filter(Boolean).join(' · ')});
+ }
+ if(!['students','invoices'].includes(kind)||!can('messages')||!sees('students'))return;
+ const p=kind==='students'?record:byId('students',record.studentId);if(!p)return;
+ const phone=String(p.phone||'').replace(/[^+0-9]/g,'');
+ const templates={
+  'Fees':'Please sign in to the family portal and check the latest fee statement. Contact the bursar with any questions.',
+  'Examination':'Please check the examination timetable in the family portal and confirm the dates with your child.',
+  'Event':'Please check the school calendar for the next event and its location.',
+  'Urgent':'Please contact the school office immediately using your usual verified number.'
+ };
+ modal('Contact guardian','<div class="stack"><p><b>'+esc(p.name)+'</b> · '+esc(p.guardian)+'</p><p>Check the guardian link and contact before sending. A family inbox message is visible to all linked parents for this child.</p><label>Purpose<select id="purpose14">'+Object.keys(templates).map(t=>'<option>'+t+'</option>').join('')+'</select></label><label>Message<textarea id="text14" rows="5" maxlength="1500"></textarea></label><div id="draft14" class="bar"></div><p class="small muted">SMS and email open drafts on this device. The portal cannot confirm their delivery.</p><div class="actions">'+action('close','Cancel')+'<button class="btn primary" id="post14">Review inbox message</button></div></div>');
+ const owner=user,area=$('#text14'),select=$('#purpose14'),post=$('#post14');
+ const drafts=()=>{
+   const txt=encodeURIComponent(area.value), email=String(p.email||'');
+   $('#draft14').innerHTML=(/^\+?\d{9,15}$/.test(phone)?'<a class="btn small" href="sms:'+phone+'?body='+txt+'">Draft SMS</a>':'')+
+   (/^[\w.+-]+@[\w.-]+\.[a-zA-Z]+$/.test(email)?'<a class="btn small" href="mailto:'+encodeURIComponent(email)+'?subject=Angeda%20Stars&amp;body='+txt+'">Draft email</a>':'')
+ };
+ select.onchange=()=>{area.value=templates[select.value];drafts()};select.onchange();area.oninput=drafts;
+ post.onclick=()=>{if(owner!==user||!post.isConnected||enforceIdle()||!area.value.trim())return;
+   editRecord('messages','',{studentId:p.id,details:area.value.trim()})
+ }
+}
+
 function csv(name,rows){
  if(canManageSamples()&&includeSamples&&['attendance','academics','timetable','reports'].includes(route))
     name='Samples-visible-'+name;
- const cell=s=>'"'+String(s??'').replace(/^(\s*[=+@-]|[\t\r\n])/,"'$1").replace(/"/g,'""')+'"';
+ const cell=s=>'"'+(Number.isFinite(s)?String(s):String(s??'').replace(/^(\s*[=+@-]|[\t\r\n])/,"'$1")).replace(/"/g,'""')+'"';
  download(name+(/\.csv$/i.test(name)?'':'.csv'),'\ufeff'+rows.map(r=>r.map(cell).join(',')).join('\r\n'),'text/csv;charset=utf-8')
 }
 function printDoc(title,html){
@@ -108,8 +253,8 @@ function scopeRows(all){
 }
 function sampleScopeBar(){
  if(!canManageSamples())return '';
- const moneyPage=['finance','accounts','payroll'].includes(route);
- const label=moneyPage?'Finance always excludes sample records.':includeSamples?'Counts include sample records.':'Sample records are hidden.';
+ const moneyPage=['finance','accounts','payroll','leadership'].includes(route);
+ const label=route==='leadership'?'The overview uses school records only.':moneyPage?'Finance always excludes sample records.':includeSamples?'Counts include sample records.':'Sample records are hidden.';
  return '<aside class="sampleScopeBar" aria-label="Sample record visibility">'+
    '<span>'+icon('UsersRound',16)+esc(label)+'</span>'+
    (moneyPage?'':action('toggle-samples',includeSamples?'Hide samples':'Show samples','','sampleToggle'))+'</aside>';
@@ -370,7 +515,7 @@ const Cloud = (() => {
       dialog.setAttribute('aria-labelledby','asMfaTitle');
       dialog.style.cssText = 'width:min(420px,94vw);border:0;border-radius:16px;padding:24px;background:var(--paper);color:var(--ink)';
       dialog.innerHTML = '<form class="stack" method="dialog"><h2 id="asMfaTitle">Two-step verification</h2>' +
-        (secret ? '<p>Add Angeda Stars to your authenticator app with this setup key. Keep the key private.</p>' +
+        (secret ? '<p>For your first sign-in, add Angeda Stars to your authenticator as a time-based account. Enter this key and keep a private recovery copy. Never share it with anyone.</p>' +
             '<code style="overflow-wrap:anywhere;user-select:all;background:var(--soft);padding:10px"></code>' :
             '<p>Enter the six digits shown in your authenticator app for Angeda Stars.</p>') +
         '<label>Authenticator code<input type="password" autocomplete="one-time-code" inputmode="numeric" ' +
@@ -482,6 +627,8 @@ const Cloud = (() => {
         return result;
       }catch(e){if([401,403,428].includes(e.status))expire(c);throw e}
     },
+    publicIntake: body=>request(client(SCHOOL_PROJECT.url,SCHOOL_PROJECT.key),'/functions/v1/angeda-admissions',body),
+    secure: (key,req)=>run(key,[req]),
     load: () => run('load'),
     teacherCard: request => run('teacher-card',[request]),
     commit: changes => run('commit', changes.map(change=>({...change,v:7}))),
@@ -516,12 +663,15 @@ const study = (() => {
   const statuses = ['Present','Late','Absent','Excused'];
   const round = n => Math.round(n * 10) / 10;
   const total = arr => arr.reduce((a, b) => a + b, 0);
-  const mean = arr => arr.length ? round(total(arr)/arr.length) : null;
+  const mean = arr => arr.length ? Math.round(total(arr.map(n=>Math.round(n*10)))/arr.length)/10 : null;
   const pct = (n,d) => d ? round(100*n/d)+'%' : '—';
   function result(mark, rules) {
     const w = rules.weight;
     if (!mark || (w && mark.ca == null) || (w !== 100 && mark.exam == null)) return null;
-    const score = round(((mark.ca || 0)*w + (mark.exam || 0)*(100-w))/100);
+    const ca=mark.ca||0,exam=mark.exam||0;
+    const score = Number.isInteger(w)&&Number.isInteger(ca*10)&&Number.isInteger(exam*10)
+      ?Math.round(((ca*10)*w+(exam*10)*(100-w))/100)/10
+      :round((ca*w+exam*(100-w))/100);
     const idx = rules.thresholds.findIndex(v => score >= v);
     return { score, grade:gradeNames[idx], points:idx + 1 };
   }
@@ -545,7 +695,7 @@ const study = (() => {
   const filter = (key,label,items) => field(label,`<select data-study-filter="${key}">${options(items,s[key])}</select>`);
   const action = (key,label,ico,cls='',id='')=>`<button type="button" class="btn ${cls}" data-study="${key}" data-item="${esc(id)}">${ico?icon(ico,16):''}${esc(label)}</button>`;
   const submit = label=>`<button type="submit" class="btn primary">${icon('Check',17)}${esc(label)}</button>`;
-  const exports = () => action('export','Export CSV','Download') + action('print','Print','Printer');
+  const exports = () => action('export','Export CSV','Download') + action('workbook','Excel','Download') + action('print','Print','Printer');
   const tabs = (key,items) => `<div class="tabs">${items.map(([v,l])=>`<button class="${s[key]===v?'active':''}" type="button" data-study="tab" data-tab="${key}" data-item="${v}">${l}</button>`).join('')}</div>`;
   const empty = text=>`<div class="empty">${esc(text)}</div>`;
   const table = (head,rows) => `<div class="tablewrap"><table><thead><tr>${head.map(h=>`<th scope="col">${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
@@ -681,13 +831,24 @@ const study = (() => {
       return row([esc(p?.name||'—'),esc(fmtDate(r.date)),esc(p?.phone||'—'),s.roll!=='staffattendance'&&p?action('alert','Prepare alert','MessageCircle','small',r.id):'']);
     }))):'')+section(range,plainTable(data));
   }
+  function canPostAbsence(r) {
+    return r && can('messages') && !family() && ['attendance','rollcall'].includes(s.roll) &&
+      r.status==='Absent' && !r.reason && !db.messages.some(x=>x.absenceRef===r.id&&x.absenceKind===s.roll);
+  }
+  async function postAbsence(id){
+    const r=byId(s.roll,id), draft=$('#dialog .st-note');
+    if(!canPostAbsence(r)||!draft||!byId('students',r.studentId))return toast('Check this absence or open the family inbox for earlier alerts.');
+    if(!confirm('Post this alert to the family inbox for this pupil? All linked parent accounts can read it.'))return;
+    return save('messages',{id:uid(),studentId:r.studentId,absenceRef:id,absenceKind:s.roll,absenceRevision:String(r._rev),from:'School',date:today(),details:draft.textContent},'Posted to the linked family inbox.');
+  }
   function alertDraft(id) {
     const r=byId(s.roll,id), p=byId('students',r?.studentId);
     if (!p)return;
     const msg='Dear '+(p.guardian||'parent or guardian')+', '+p.name+' was marked absent at '+(s.roll==='rollcall'?'boarding roll call':'school')+' on '+fmtDate(r.date)+'. Please contact '+config().name+' to confirm the reason. Thank you.';
     const phone=String(p.phone||'').replace(/[^0-9+]/g,'');
     modal('Absence alert',`<div class="stack"><p>${esc(p.guardian||'Parent or guardian')} · ${esc(p.phone||'No phone recorded')}</p><p class="st-note">${esc(msg)}</p><p class="muted small">Review the text before sending it in your messaging app.</p>
-      <div class="actions">${action('copy','Copy text','Copy')}${phone?'<a class="btn primary" href="sms:'+phone+'?body='+esc(encodeURIComponent(msg))+'">Open SMS</a>':''}</div></div>`);
+      ${canPostAbsence(r)?'<p>The family inbox is available to linked parent accounts only. Confirm the guardian link before posting. This does not send an SMS.</p>':db.messages.some(x=>x.absenceRef===r.id&&x.absenceKind===s.roll)?'<p>This absence already has an inbox alert.</p>':''}
+      <div class="actions">${canPostAbsence(r)?action('post-absence','Post to family inbox','Mail','primary',r.id):''}${action('copy','Copy text','Copy')}${phone?'<a class="btn primary" href="sms:'+phone+'?body='+esc(encodeURIComponent(msg))+'">Open SMS</a>':''}</div></div>`);
   }
   // Marks are percentages. Rounding occurs once, after weighting.
   const periodId = p=>p.year+'-'+p.term;
@@ -700,21 +861,31 @@ const study = (() => {
   function academicsPage() {
     const periods=academicPeriods();
     if(!periods.some(p=>periodId(p)===s.term)) s.term=periodId(current());
-    const menu=[['marks','Marks'],['reports','Report cards'],['performance','Performance'],['plans','Teaching & learning']];
-    const filters = toolbar(classFilter() + (s.academic==='marks'?subjectFilter():'') +
+    const menu=[['marks','Marks'],['reports','Report cards'],['performance','Performance'],['plans','Teaching & learning'],['syllabus','Syllabus']];
+    const filters = toolbar(classFilter() + (['marks','syllabus'].includes(s.academic)?subjectFilter():'') +
       (['reports','performance'].includes(s.academic)?filter('term','Term',periods.map(p=>[periodId(p),periodLabel(p)])):'')+
       (s.academic==='plans'?filter('kind','Record type',[['','All types'],...planTypes]):''));
     let content;
     if (!s.classId) content=empty('No classes are available for this account.');
-    else if (['marks','plans'].includes(s.academic)&&!s.subject) content=empty('No subjects available. Check the class subjects and teaching permissions.');
+    else if (['marks','plans','syllabus'].includes(s.academic)&&!s.subject) content=empty('No subjects available. Check the class subjects and teaching permissions.');
     else if(s.academic==='marks')content=markSheet();
     else if(s.academic==='reports')content=reportPage();
     else if(s.academic==='performance')content=performancePage();
+    else if(s.academic==='syllabus')content=syllabusPage();
     else content=planPage();
     return head('Academics',periodLabel(),(s.academic==='marks'&&can('grading')?action('rules','Grading rules','SlidersHorizontal'):'')+(output?exports():''))+
       '<div class="stack">'+tabs('academic',menu)+filters+content+'</div>';
   }
   const markEntries = (p=current())=>new Map(db.marks.filter(x=>x.classId===s.classId&&x.subject===s.subject&&sameTerm(x,p)).map(x=>[x.studentId,x]));
+  function assessments(rules=ruleSet()){
+    return sampleRow(byId('classes',s.classId))||!Array.isArray(rules.caTypes)?[]:rules.caTypes;
+  }
+  const caKeys=()=>assessments().length?assessments().map((_,i)=>'part'+i+'_'):['ca'];
+  function caAverage(parts){
+    if(!parts.length||parts.some(n=>n==null||!Number.isFinite(n)))return null;
+    // Work in tenths to match the server when means end in 0.05.
+    return Math.round(total(parts.map(n=>Math.round(n*10)))/parts.length)/10;
+  }
   function markSheet(){
     const roster=activeRoster();
     if(!roster.length)return empty('No active learners in this class.');
@@ -722,21 +893,23 @@ const study = (() => {
     const list=roster.map(x=>map.get(x.id));
     const scores=list.map(x=>result(x,rules)).filter(Boolean).map(t=>t.score);
     const title=s.subject+' · '+className(s.classId);
-    const headings=['Learner','CA ('+rules.weight+'%)','Exam ('+(100-rules.weight)+'%)','Final %','Grade','Comment'];
+    const types=assessments(rules);
+    const headings=['Learner',...types.map(t=>'CA · '+t),'CA ('+rules.weight+'%)','Exam ('+(100-rules.weight)+'%)','Final %','Grade','Comment'];
     const out=[headings];
     const rows=roster.map((p,i)=>{
       const m=list[i], r=result(m,rules);
-      const markCell=(key,label)=>write?`<input name="${key}${i}" type="number" step="0.1" min="0" max="100" class="st-mark" aria-label="${esc(p.name+' '+label)}" value="${esc(m?.[key]??'')}" placeholder="–">`:esc(m?.[key]??'—');
-      out.push([p.name,m?.ca??'',m?.exam??'',r?.score??'',r?.grade??'',m?.comment||'']);
-      return row([person(p),markCell('ca','continuous assessment'),markCell('exam','exam'),
+      const markCell=(key,label,value=m?.[key])=>write?`<input name="${key}${i}" type="number" step="0.1" min="0" max="100" class="st-mark" aria-label="${esc(p.name+' '+label)}" value="${esc(value??'')}" placeholder="–">`:esc(value??'—');
+      out.push([p.name,...types.map((_,j)=>m?.caParts?.[j]??''),m?.ca??'',m?.exam??'',r?.score??'',r?.grade??'',m?.comment||'']);
+      return row([person(p),...types.map((t,j)=>markCell('part'+j+'_',t,m?.caParts?.[j])),
+        types.length?'<span class="caTotal">'+esc(m?.ca??'—')+'</span>':markCell('ca','continuous assessment'),markCell('exam','exam'),
         `<b class="st-score">${esc(r?.score??'—')}</b>`,`<span class="st-grade">${gradePill(r)}</span>`,write?`<input type="text" class="st-reason" name="comment${i}" aria-label="Comment for ${esc(p.name)}" value="${esc(m?.comment||'')}" placeholder="Optional" maxlength="160">`:esc(m?.comment||'—')],headings);
     });
     outputData(title,out,periodLabel());
     const btn=write?submit('Save marks'):'';
     return countTiles([['Learners',roster.length],['Graded',scores.length,'green'],['Mean score',scores.length?mean(scores)+'%':'—','blue'],['Below '+rules.thresholds[5]+'%',scores.filter(n=>n<rules.thresholds[5]).length,'red']])+
-      `<form data-study-form="marks">${section(title,'<p class="st-help muted small">Continuous assessment (CA) and exam marks are each out of 100. Leave missing marks blank.</p>'+table(headings,rows)+(write?'<div class="pad bar between"><span class="muted small">Summaries and exports use saved marks.</span>'+btn+'</div>':''),(write?action('sheet','Import marks','Upload'):'')+btn)}</form>`;
+      `<form data-study-form="marks">${section(title,'<p class="st-help muted small">Continuous assessment (CA) and exam marks are each out of 100. '+(types.length?'The CA score is the mean of all '+types.length+' components. Enter all components together for a pupil or leave all blank.':'Leave missing marks blank.')+'</p>'+table(headings,rows)+(write?'<div class="pad bar between"><span class="muted small">Summaries and exports use saved marks.</span>'+btn+'</div>':''),(write?action('sheet','Import marks','Upload'):'')+btn)}</form>`;
   }
-  const templateHeaders=['Student ID','Learner','Class','Subject','Term','CA','Exam','Comment'];
+  const templateHeaders=()=>['Student ID','Learner','Class','Subject','Term',...(assessments().length?assessments().map(t=>'CA · '+t):['CA']),'Exam','Comment'];
   const contextCols=()=>[className(s.classId),s.subject,current().term+' '+current().year];
   function uploadSheet(){
     submitForm('import','Import marks',
@@ -748,7 +921,7 @@ const study = (() => {
   }
   function parseTemplate(text){
     // CSV with UTF-8 BOM, quoted commas, escaped quotes and embedded line breaks.
-    const list=[], header=templateHeaders;
+    const list=[], header=templateHeaders();
     let quoted=false,closed=false,cells=[],value='';
     text=text.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n')+'\n';
     for(let i=0;i<text.length;i++){
@@ -759,13 +932,13 @@ const study = (() => {
         else{quoted=false;closed=true;}
       } else if(ch===','||ch==='\n'){
         cells.push(value.trim());value='';closed=false;
-        if(cells.length>header.length)throw Error('Use the original eight columns in the template.');
+        if(cells.length>header.length)throw Error('Keep the original columns in the downloaded template.');
         if(ch==='\n'){if(cells.some(Boolean))list.push(cells);cells=[];}
       } else if(!closed&&ch==='"'&&!value)quoted=true;
       else if(closed||ch==='"')throw Error('Check quotation marks in the CSV file.');
       else value+=ch;
     }
-    if(quoted||!list.length||list[0].length!==header.length||header.some((h,i)=>list[0][i]!==h))throw Error('Use the downloaded template with all eight column headings.');
+    if(quoted||!list.length||list[0].length!==header.length||header.some((h,i)=>list[0][i]!==h))throw Error('Download the current template and keep its column headings.');
     const p=activeRoster(), indices=new Map(p.map((x,i)=>[x.code,i])),seen=new Set(),changes=[];
     const ctx=contextCols();
     const normalized=v=>v.replace(/^'(?=[=+@-])/,'');
@@ -776,10 +949,10 @@ const study = (() => {
       if(i==null||p[i].name!==normalized(fields[1]))throw Error(err+'Student ID and name must match a learner on the class list.');
       if(seen.has(i))throw Error(err+'Duplicate student ID.');
       seen.add(i);
-      const [ca,exam,comment]=fields.slice(5);
-      if([ca,exam].some(v=>v&&(!/^\d+(?:\.\d)?$/.test(v)||Number(v)>100)))throw Error(err+'Use 0 to 100 with at most one decimal place.');
+      const ca=fields.slice(5,-2), [exam,comment]=fields.slice(-2);
+      if([...ca,exam].some(v=>v&&(!/^\d+(?:\.\d)?$/.test(v)||Number(v)>100)))throw Error(err+'Use 0 to 100 with at most one decimal place.');
       if(comment.length>160)throw Error(err+'Keep comments to 160 characters.');
-      if(ca||exam||comment)changes.push({i,ca,exam,comment:normalized(comment).replace(/\n/g,' ')});
+      if(ca.some(Boolean)||exam||comment)changes.push({i,ca,exam,comment:normalized(comment).replace(/\n/g,' ')});
     }
     if(!changes.length)throw Error('Fill in some marks before importing the template.');
     return changes;
@@ -793,10 +966,10 @@ const study = (() => {
       if(!form.isConnected||!$('#dialog [data-study-form="import"]'))return;
       const changes=parseTemplate(text);
       for(const {i,ca,exam,comment} of changes){
-        if(ca)form.elements.namedItem('ca'+i).value=ca;
+        ca.forEach((v,j)=>{if(v)form.elements.namedItem(caKeys()[j]+i).value=v});
         if(exam)form.elements.namedItem('exam'+i).value=exam;
         if(comment)form.elements.namedItem('comment'+i).value=comment;
-        liveMark(form.elements.namedItem('ca'+i));
+        liveMark(form.elements.namedItem('exam'+i));
       }
       form.dataset.edited='1';
       closeModal();
@@ -804,7 +977,10 @@ const study = (() => {
     }catch(e){toast(e.message);}
   }
   function liveMark(input){
-    const tr=input.closest('tr'), [ca,exam]=Array.from(tr.querySelectorAll('input.st-mark'),n=>n.value!==''&&n.validity.valid?n.valueAsNumber:null);
+    const tr=input.closest('tr'), parts=Array.from(tr.querySelectorAll('input.st-mark'),n=>n.value!==''&&n.validity.valid?n.valueAsNumber:null);
+    const exam=parts.pop(),ca=caAverage(parts);
+    const aggregate=tr.querySelector('.caTotal');
+    if(aggregate)aggregate.textContent=ca??'—';
     const r=result({ca,exam},ruleSet());
     tr.querySelector('.st-score').textContent=r?.score??'—';
     tr.querySelector('.st-grade').innerHTML=gradePill(r);
@@ -813,32 +989,49 @@ const study = (() => {
     const map=markEntries(), rules=ruleSet(), changes=[];
     if(!can('marks') || !allowedSubject(s.subject) || !s.subjects.includes(s.subject))return toast('You cannot mark this subject.');
     for(const [i,p] of activeRoster().entries()){
-      const prior=map.get(p.id), ca=values['ca'+i]===''?null:Number(values['ca'+i]), exam=values['exam'+i]===''?null:Number(values['exam'+i]), comment=values['comment'+i].trim();
-      if ([ca,exam].some(v=>v!==null&&(!Number.isFinite(v)||v<0||v>100)))return toast('Use marks between 0 and 100.');
+      const prior=map.get(p.id),parts=caKeys().map(key=>values[key+i]===''?null:Number(values[key+i])),
+        exam=values['exam'+i]===''?null:Number(values['exam'+i]), comment=values['comment'+i].trim();
+      if ([...parts,exam].some(v=>v!==null&&(!Number.isFinite(v)||v<0||v>100||Math.abs(10*v-Math.round(10*v))>1e-7)))return toast('Use marks from 0 to 100 with one decimal place.');
+      const ca=caAverage(parts);
+      if(ca===null&&parts.some(x=>x!==null))return toast('Enter all CA components for '+p.name+' or leave the whole CA blank.');
+      const caParts=assessments(rules).length&&ca!==null?parts:null;
       if(ca===null&&exam===null){
         if(comment)return toast('Enter a mark for '+p.name+' before adding a comment.');
         if(prior) changes.push({kind:'marks',record:prior,remove:true});
         continue;
       }
-      if(ca===prior?.ca&&exam===prior?.exam&&comment===(prior.comment||''))continue;
+      if(ca===prior?.ca&&exam===prior?.exam&&comment===(prior.comment||'')&&JSON.stringify(caParts)===JSON.stringify(prior.caParts||null))continue;
       const score=result({ca,exam},rules)?.score??null;
-      changes.push({kind:'marks',record:{id:uid(),...prior,...current(),studentId:p.id,classId:p.classId,subject:s.subject,ca,exam,score,comment}});
+      changes.push({kind:'marks',record:{id:uid(),...prior,...current(),studentId:p.id,classId:p.classId,subject:s.subject,ca,exam,score,comment,...(assessments(rules).length?{caParts}:{})}});
     }
     const deletions=changes.filter(x=>x.remove).length;
     if(deletions&&!confirm('Clearing both marks removes '+deletions+' saved result(s). Continue?'))return;
     return changes.length?commit(changes,'Marks saved'):toast('No marks have changed.');
   }
   function editRules() {
+    if(!can('grading'))return;
     const rules=ruleSet();
+    const locked=db.marks.some(m=>!sampleRow(m)&&sameTerm(m)&&m.ca!=null), manager=['admin','director'].includes(user.role);
     submitForm('rules','Grading rules',
       `<p class="muted">Changes apply across the school for ${esc(periodLabel())}. The exam carries the remaining weight.</p>`+
       input('weight','Continuous assessment weight (%)','number',rules.weight,'required min="0" max="100"')+
+      input('caTypes','CA assessment types, separated by commas','text',(rules.caTypes||[]).join(', '),'maxlength="280" placeholder="Quiz, Project, Midterm" '+(locked?'readonly':''))+
+      '<p class="muted small">'+(locked?'Types are locked because this term already contains real CA marks.':'Optional. Choose up to six assessment types before the first real CA mark. All types count equally towards CA. Leave blank for a single score. Sample classes retain a single CA score.')+'</p>'+
+      (manager?field('Grading approval reference (internal)', '<input type="text" name="gradePolicy" maxlength="120" placeholder="e.g. Academic committee minute 12" value="'+esc(rules.gradePolicy||'')+'">')+
+      select('showRank','Class ranking for academic leaders',[['off','Off'],['on','Permitted by approved policy']],rules.showRank===true?'on':'off'):'<p>Class ranking is '+(rules.showRank===true?'on':'off')+'. Only the administrator or director can change the ranking policy.</p>')+
+      '<p class="muted small">Ranking requires a school approval reference. It appears only in Performance for leaders. Only complete results for the current class roster count.</p>'+
       '<h3>Minimum percentage by grade</h3><div class="grid3">'+gradeNames.map((g,i)=>input(g,g,'number',rules.thresholds[i],i===8?'readonly':'required min="1" max="100"')).join('')+'</div>','Apply rules');
   }
   async function saveRules(values) {
     const thresholds=gradeNames.map(g=>Number(values[g]));
     if(thresholds.some((v,i)=>i&&v>=thresholds[i-1]))return toast('Minimum scores must decrease from D1 to F9.');
-    const rules={id:uid(),...ruleSet(),...current(),thresholds,weight:Number(values.weight)};
+    if(!can('grading'))return;
+    const caTypes=(values.caTypes||'').split(',').map(x=>x.trim()).filter(Boolean);
+    if(caTypes.length>6||caTypes.some(x=>x.length>40)||new Set(caTypes.map(x=>x.toLowerCase())).size!==caTypes.length)return toast('Use up to six different assessment names of 40 characters each.');
+    const manager=['admin','director'].includes(user.role);
+    const gradePolicy=manager?(values.gradePolicy||'').trim():(ruleSet().gradePolicy||''),showRank=manager?values.showRank==='on':ruleSet().showRank===true;
+    if(showRank&&!gradePolicy)return toast('Enter the approving school policy or keep ranking off.');
+    const rules={id:uid(),...ruleSet(),...current(),thresholds,weight:Number(values.weight),caTypes,gradePolicy,showRank};
     const changes=[{kind:'grading',record:rules}];
     for (const m of db.marks.filter(x=>sameTerm(x,rules))) {
       const score=result(m,rules)?.score??null;
@@ -934,20 +1127,86 @@ const study = (() => {
       return [subject,scores.length,mean(scores)+'%',Math.max(...scores)+'%',scores.filter(n=>n<rules.thresholds[5]).length];
     });
     const data=[['Subject','Graded','Mean','Highest','Below '+rules.thresholds[5]+'%'],...rows];
+    let rankings='';
+    if(rules.showRank===true&&rules.gradePolicy&&leaders()){
+      const subjects=subjectsFor(byId('classes',s.classId));
+      const roster=activeRoster(),eligible=[];
+      for(const p of roster){
+        const values=subjects.map(subject=>all.find(m=>m.studentId===p.id&&m.subject===subject)?.final.score);
+        if(values.length&&values.every(Number.isFinite))eligible.push({p,average:mean(values)});
+      }
+      eligible.sort((a,b)=>b.average-a.average||a.p.name.localeCompare(b.p.name));
+      let rank=0;
+      const ordered=[['Rank','Student ID','Learner','Mean score'],...eligible.map(({p,average},i)=>{
+        if(!i||eligible[i-1].average!==average)rank=i+1;
+        return [rank,p.code,p.name,average+'%'];
+      })];
+      const explanatory='Current roster · '+eligible.length+' of '+roster.length+' pupils have all class subjects graded. Tied means share a rank.';
+      rankings=section('Class ranking','<p class="pad small">'+esc(explanatory)+'</p>'+plainTable(ordered));
+      data.push(['Class ranking'],[explanatory],...ordered);
+    }
     outputData('Class performance · '+className(s.classId),data,periodLabel(per));
     const support=all.filter(m=>m.final.points>6).sort((a,b)=>a.final.score-b.final.score).map(m=>[byId('students',m.studentId)?.name||'—',m.subject,m.final.score+'%',m.final.grade]);
     const trends=academicPeriods().map(p=>{
       const set=ruleSet(p), scores=db.marks.filter(x=>sameTerm(x,p)&&x.classId===s.classId).map(x=>result(x,set)?.score).filter(n=>n!=null);
       return scores.length?[periodLabel(p),scores.length,mean(scores)+'%']:null;
     }).filter(Boolean);
-    return section('Subject performance',plainTable(data))+section('Class trend',plainTable([['Term','Graded results','Mean score'],...trends]))+
+    return section('Subject performance',plainTable(data.slice(0,rows.length+1)))+rankings+section('Class trend',plainTable([['Term','Graded results','Mean score'],...trends]))+
       section('Learners to support',support.length?plainTable([['Learner','Subject','Mark','Grade'],...support]):empty('No results below the credit threshold.'));
   }
   const planTypes=['Assignment','Scheme of work','Lesson plan'];
   const editBtns=(key,id)=>`<div class="bar st-buttons">${action(key,'Edit','Pencil','small',id)}${action('remove-'+key,'Delete','','small danger',id)}</div>`;
+  const topicKind='Syllabus topic';
+  const leaders=()=>['admin','director','head','deputy','studies'].includes(user?.role);
+  const syllabus=(sub)=>db.lessons.filter(x=>sameTerm(x)&&x.classId===s.classId&&x.type===topicKind&&(!sub||x.subject===sub)).sort((a,b)=>String(a.date).localeCompare(String(b.date)));
+  function syllabusPage(){
+    const topics=syllabus(s.subject);
+    const plans=db.lessons.filter(x=>x.classId===s.classId&&sameTerm(x)&&x.subject===s.subject&&x.type==='Lesson plan');
+    const data=[['Topic','Due','Lesson plans','Completed','Coverage']];
+    let done=0;
+    const rows=topics.map(t=>{
+      const list=plans.filter(x=>x.targetId===t.id);
+      const count=list.filter(x=>x.status==='Complete').length;
+      const covered=count>0;
+      if(covered)done++;
+      const status=covered?'Covered':t.date<today()?'Overdue':list.length?'Planned':'Unplanned';
+      data.push([t.topic,t.date,list.length,count,status]);
+      const buttons=(can('lessons')?action('teach','Link new lesson','Plus','small',t.id):'')+
+         (can('lessons')&&leaders()?action('topic','Edit','Pencil','small',t.id)+(!list.length?action('remove-topic','Delete','','small danger',t.id):''):'');
+      return row(['<div class="st-wide">'+esc(t.topic)+'</div>',esc(fmtDate(t.date)),String(list.length),String(count),badge(status,covered?'green':status==='Overdue'?'red':'amber'),'<div class="bar">'+buttons+'</div>']);
+    });
+    const name='Syllabus · '+className(s.classId)+' · '+s.subject;
+    if(topics.length)outputData(name,data,periodLabel());
+    return countTiles([['Targets',topics.length],['Covered',done,'green'],['Remaining',topics.length-done],['Coverage',pct(done,topics.length)]])+
+      section(name,'<p class="pad small muted">Coverage counts each target once when a linked lesson plan is complete. Assignments and duplicate lessons do not increase the percentage.</p>'+
+       (rows.length?table([...data[0],''],rows):empty('Academic leaders can add the approved syllabus for this class, subject and term.')),
+       can('lessons')&&leaders()?action('topic','Add topics','Plus','primary'):'')
+  }
+  function topicEditor(id){
+    if(!leaders()||!can('lessons'))return;
+    const old=syllabus(s.subject).find(t=>t.id===id);
+    if(id&&!old)return;
+    submitForm('target',old?'Edit topic':'Add syllabus topics','<p>'+esc(contextCols().join(' · '))+'</p>'+
+      '<input type="hidden" name="id" value="'+esc(id)+'">'+input('date','Target date','date',old?.date||today())+
+      field(old?'Topic':'Topics, one per line (up to 60)','<textarea rows="6" name="topics" required maxlength="8500">'+esc(old?.topic||'')+'</textarea>'),'Save syllabus')
+  }
+  function saveTargets({id,date,topics}){
+    const old=syllabus(s.subject).find(t=>t.id===id);
+    if(!leaders()||!can('lessons')||!s.subjects.includes(s.subject)||(id&&!old))return;
+    const names=topics.split(/\r?\n/).map(t=>t.trim()).filter(Boolean);
+    if(namedInvalid())return toast('Use a separate line per topic, up to 140 characters each, without duplicates.');
+    function namedInvalid(){
+      const normalized=names.map(t=>t.toLowerCase());
+      return !names.length||names.length>(old?1:60)||names.some(n=>n.length>140)||new Set(normalized).size!==names.length||syllabus(s.subject).some(x=>x.id!==id&&normalized.includes(x.topic.toLowerCase()));
+    }
+    return commit(names.map(topic=>({kind:'lessons',record:{...old,id:old?.id||uid(),...current(),classId:s.classId,subject:s.subject,type:topicKind,topic,date,status:'Planned',details:''}})),'Syllabus saved');
+  }
+  function targetSelect(sub,id){
+    return options([['','No syllabus link'],...syllabus(sub).map(t=>[t.id,t.topic])],id)
+  }
   function planPage(){
     const p=current();
-    const list=db.lessons.filter(x=>sameTerm(x,p)&&x.classId===s.classId&&(!s.kind||x.type===s.kind)).sort((a,b)=>a.date.localeCompare(b.date));
+    const list=db.lessons.filter(x=>x.type!==topicKind&&sameTerm(x,p)&&x.classId===s.classId&&(!s.kind||x.type===s.kind)).sort((a,b)=>a.date.localeCompare(b.date));
     const done=list.filter(x=>x.status==='Complete').length;
     const writable=can('lessons');
     if(list.length)outputData('Teaching & learning · '+className(s.classId),[['Date','Type','Subject','Topic','Details','Status'],...list.map(x=>[x.date,x.type,x.subject,x.topic,x.details,x.status])],periodLabel());
@@ -962,21 +1221,27 @@ const study = (() => {
       badge(x.status,x.status==='Complete'?'green':x.status==='In progress'?'blue':'gray'),
       writable&&allowedSubject(x.subject)?editBtns('plan',x.id):''
     ]));
-    return (list.length?section('Coverage · '+pct(done,list.length)+' complete','<div class="st-coverage">'+bySubject+'</div>'):'')+
+    return (list.length?section('Learning records · '+pct(done,list.length)+' complete','<div class="st-coverage">'+bySubject+'</div>'):'')+
       section('Learning records',rows.length?table(['Target date','Subject','Topic and work','Progress',''],rows):empty('No learning records for this selection.'),writable?action('plan','Add record','Plus','primary'):'');
   }
-  function editPlan(id){
+  function editPlan(id,target=''){
     const x=byId('lessons',id);
+    const goal=syllabus(s.subject).find(t=>t.id===target);
+    if((target&&!goal)||x?.type===topicKind)return;
     submitForm('plan',x?'Edit learning record':'New learning record',
       `<input type="hidden" name="id" value="${esc(id)}"><p class="muted">${esc(className(s.classId))} · ${esc(periodLabel())}</p><div class="grid2">`+
-      select('type','Record type',planTypes,x?.type||s.kind)+select('subject','Subject',s.subjects,x?.subject||s.subject)+
+      select('type','Record type',planTypes,goal?'Lesson plan':x?.type||s.kind)+select('subject','Subject',s.subjects,x?.subject||s.subject)+
       input('date','Target date','date',x?.date||today())+select('status','Progress',['Planned','In progress','Complete'],x?.status)+'</div>'+
-      input('topic','Topic','text',x?.topic||'','required maxlength="140"')+
+      '<label class="syllabusLink" '+((goal?'Lesson plan':x?.type||s.kind)==='Lesson plan'?'':'hidden')+'>Syllabus target<select name="targetId">'+targetSelect(x?.subject||s.subject,goal?.id||x?.targetId)+'</select></label>'+
+      input('topic','Topic','text',x?.topic||goal?.topic||'','required maxlength="140"')+
       field('Details or instructions',`<textarea rows="5" required name="details" maxlength="3000">${esc(x?.details||'')}</textarea>`)+
       '<p class="muted small">Assignments are visible to families in this class.</p>','Save record');
   }
   function savePlan(values){
     const {id,topic,details,...rest}=values;
+    if(!planTypes.includes(rest.type))return;
+    if(rest.type!=='Lesson plan')rest.targetId='';
+    if(rest.targetId&&!syllabus(rest.subject).some(t=>t.id===rest.targetId))return toast('Choose a matching syllabus topic.');
     if (!topic.trim()||!details.trim())return toast('Enter a topic and instructions.');
     if(!s.subjects.includes(rest.subject)||!can('lessons'))return toast('You cannot edit this subject.');
     return save('lessons',{...byId('lessons',id),id:id||uid(),...rest,...current(),classId:s.classId,topic:topic.trim(),details:details.trim()},'Learning record saved');
@@ -1040,7 +1305,7 @@ const study = (() => {
   function mayLeave(){
     return !document.querySelector('[data-study-form][data-edited]')||confirm('Leave this sheet and discard unsaved changes?');
   }
-  const formHandlers={daily:saveRegister,marks:saveMarks,plan:savePlan,slot:saveSlot,rules:saveRules,import:importMarks};
+  const formHandlers={target:saveTargets,daily:saveRegister,marks:saveMarks,plan:savePlan,slot:saveSlot,rules:saveRules,import:importMarks};
   document.addEventListener('submit',async e=>{
     const f=e.target, method=f.dataset.studyForm;
     if(!Object.prototype.hasOwnProperty.call(formHandlers,method))return;
@@ -1064,6 +1329,11 @@ const study = (() => {
       return render();
     }
     if(el.matches('.st-status'))updateRegister(el.form);
+    const plan=el.closest('[data-study-form="plan"]');
+    if(plan){
+      if(el.name==='subject')plan.elements.targetId.innerHTML=targetSelect(el.value);
+      if(el.name==='type')plan.querySelector('.syllabusLink').hidden=el.value!=='Lesson plan';
+    }
     const slot=el.closest('[data-study-form="slot"]');
     if(!slot)return;
     if(el.name==='classId'){
@@ -1092,6 +1362,7 @@ const study = (() => {
       return updateRegister(f);
     }
     if(key==='alert')return alertDraft(id);
+    if(key==='post-absence')return postAbsence(id);
     if(key==='copy'){
       const p=$('#dialog .st-note');
       try{await navigator.clipboard.writeText(p.textContent);toast('Alert copied');}
@@ -1099,8 +1370,11 @@ const study = (() => {
       return;
     }
     if(key==='plan')return editPlan(id);
+    if(key==='topic')return topicEditor(id);
+    if(key==='teach')return editPlan('',id);
+    if(key==='remove-topic'&&(!leaders()||!can('lessons')||!syllabus(s.subject).some(t=>t.id===id)))return;
     if(key==='sheet')return uploadSheet();
-    if(key==='template')return csv('Angeda-marks-'+className(s.classId)+'-'+s.subject+'.csv',[templateHeaders,...activeRoster().map(p=>[p.code,p.name,...contextCols(),'','',''])]);
+    if(key==='template')return csv('Angeda-marks-'+className(s.classId)+'-'+s.subject+'.csv',[templateHeaders(),...activeRoster().map(p=>[p.code,p.name,...contextCols(),...caKeys().map(()=>''),'',''])]);
     if(key==='slot')return editSlot(id);
     if(key.startsWith('remove-')){
       const kind=key==='remove-slot'?'timetable':'lessons';
@@ -1111,6 +1385,7 @@ const study = (() => {
     if(key==='card')return printReport(s.studentId,period());
     if(!output)return;
     if((key==='print'||key==='export')&&document.querySelector('[data-study-form][data-edited]')&&!confirm('This includes saved entries only. Continue?'))return;
+    if(key==='workbook')return exportXlsx('Angeda-'+s.route+'-'+today(),output.rows);
     if(key==='export')return csv('Angeda-'+s.route+'-'+today()+'.csv',output.rows);
     if(key==='print')return printDoc(output.title,`<h3>${esc(output.subtitle)}</h3>`+plainTable(output.rows));
   });
@@ -1145,7 +1420,7 @@ const Finance = (() => {
     return v;
   };
   const s = { page:'finance', tab:'invoices', term:'', year:'', classId:'', method:'', status:'', month:'', q:'', studentId:'', pageNo:0 };
-  const feeTabs = {invoices:'Invoices',payments:'Payments',arrears:'Arrears',bursaries:'Bursaries & adjustments',fees:'Fee structure'};
+  const feeTabs = {invoices:'Invoices',payments:'Payments',instalments:'Instalments',arrears:'Arrears',bursaries:'Bursaries & adjustments',awards:'Sponsor report',fees:'Fee structure'};
   const accountTabs = {entries:'General ledger',cash:'Cashbook',trial:'Trial balance',reports:'Statements',budgets:'Budgets',accounts:'Accounts'};
   const schoolTerms = ['Term 1','Term 2','Term 3'];
   const get = (kind,id) => byId(kind,id) || {};
@@ -1161,17 +1436,38 @@ const Finance = (() => {
   const dateText = d => d ? txt(fmtDate(d)) : '—';
   const schoolUser = () => !['parent','learner'].includes(user.role);
   const canPost = kind => schoolUser() && can(kind);
-  const canReview = item => ['admin','director'].includes(user.role) && item.status==='Pending' && (user.id!==item.creator);
+  const canReview = item => user.role==='director' && item.status==='Pending' && (user.id!==item.creator);
   const numId = (prefix,id) => prefix + '-' + id.replace(/-/g,'').slice(0,10).toUpperCase();
   const hasReversal = id => db.bursaries.some(b=>b.paymentId===id && b.type==='Reversal' && ok(b));
   const dash = v => v ? money(v) : '—';
-  function balanceRows() {
-    const rows = new Map(db.invoices.map(i=>[i.id,{...i,paid:0,adjusted:0}]));
-    for (const p of db.payments) {
+  // A posted invoice has immutable dates. Relief and money received clear the earliest dues first.
+  const planFields=()=>'<details><summary>Split into instalments</summary>'+note('Use the due date above for the first instalment. Payments and approved relief cover the oldest dues first.')+
+    split(input('portions','Number of instalments',1,'number','min="1" max="12" step="1" required'),input('spacing','Days between payments',30,'number','min="1" max="365" step="1" required'))+'</details>';
+  function plan(v,total) {
+    const portions=positive(v.portions),spacing=positive(v.spacing);
+    if(portions>Math.min(12,total)||spacing>365)throw Error('Choose 1–12 payments and 1–365 days. Each payment must be at least one shilling.');
+    return portions===1?{}:{portions,spacing};
+  }
+  function schedule(r){
+    const count=Number.isInteger(r.portions)&&r.portions>1&&r.portions<=12?r.portions:1;
+    const amount=Math.floor(r.amount/count), extra=r.amount%count;
+    let credit=r.adjusted+r.paid;
+    const list=[];
+    for(let j=0;j<count;j++){
+      const charge=amount+(j<extra?1:0),applied=Math.min(charge,credit);
+      const due=j===0?r.due:dateOffset(j*r.spacing,r.due);
+      list.push({charge,due,applied,out:charge-applied});
+      credit-=applied;
+    }
+    return list;
+  }
+  function balanceRows(scope=db) {
+    const rows = new Map(scope.invoices.map(i=>[i.id,{...i,paid:0,adjusted:0}]));
+    for (const p of scope.payments) {
       const r=rows.get(p.invoiceId);
       if (r) r.paid+=p.amount;
     }
-    for (const b of db.bursaries) {
+    for (const b of scope.bursaries) {
       const r=rows.get(b.invoiceId);
       if (!r || !ok(b)) continue;
       if (b.type==='Reversal') r.paid-=b.amount;
@@ -1180,12 +1476,14 @@ const Finance = (() => {
     const now=today();
     return [...rows.values()].map(r=>{
       const net=r.amount-r.adjusted, balance=net-r.paid;
-      return {...r,net,balance,status:balance===0?'Settled':balance<0?'Credit':r.due&&r.due<now?'Overdue':r.paid?'Part paid':'Unpaid'};
+      const portions=schedule(r);
+      const late=sum(portions.filter(x=>x.due&&x.due<now),'out');
+      return {...r,net,balance,late,nextDue:portions.find(x=>x.out>0)?.due||r.due,status:balance===0?'Settled':balance<0?'Credit':late?'Overdue':r.paid?'Part paid':'Unpaid'};
     });
   }
   function totals(rows) {
     const billed=sum(rows,'net'), collected=sum(rows,'paid');
-    return {billed,collected,outstanding:billed-collected,adjusted:sum(rows,'adjusted'),gross:sum(rows),arrears:sum(rows.filter(r=>r.status==='Overdue'),'balance')};
+    return {billed,collected,outstanding:billed-collected,adjusted:sum(rows,'adjusted'),gross:sum(rows),arrears:sum(rows,'late')};
   }
   function stats(term=current()) { return totals(balanceRows().filter(i=>inPeriod(i,term))); }
   const btn = (act,title,ic='',id='',cls='btn') => '<button type="button" class="'+cls+'" data-fin="'+act+'" data-fi-id="'+txt(id)+'">'+(ic?icon(ic,16):'')+txt(title)+'</button>';
@@ -1224,7 +1522,7 @@ const Finance = (() => {
     report={title,heads:exportHeads.map(h=>h.replace(/^#/,'')),rows:list.map(r=>r.values)};
     const paging=pages>1 ? '<div class="fin-btns">'+(start?btn('prev','Previous','','','btn small'):'')+note('Page '+(s.pageNo+1)+' of '+pages)+(start+pageSize<count?btn('next','Next','','','btn small'):'')+'</div>' : '';
     const withActions=items.some(r=>r.actions);
-    const hasTools=count>0?btn('csv','CSV','Download','','btn small')+btn('print','Print','Printer','','btn small'):'';
+    const hasTools=count>0?btn('csv','CSV','Download','','btn small')+btn('excel','Excel','Download','','btn small')+btn('print','Print','Printer','','btn small'):'';
     const search=filter?'<input type="search" id="fiSearch" data-fi-filter="q" placeholder="Search records…" aria-label="Search records" value="'+txt(s.q)+'">':'';
     return '<section class="panel fin-card">'+titleRow(title,hasTools)+(search||custom?'<div class="fin-filters">'+search+custom+'</div>':'')+
        (count?htmlTable(withActions?[...heads,'Actions']:heads,shown.map(r=>withActions?[...r.cells,r.actions || '']:r.cells),true):'<div class="fin-empty">'+txt(empty)+'</div>')+
@@ -1263,15 +1561,23 @@ const Finance = (() => {
     if(s.tab!=='fees') html+=kpis(['FileText','Net billed',t.billed,'UGX · '+rows.length+' invoices'],['Wallet','Collected',t.collected],['Clock','Outstanding',t.outstanding],['CalendarClock','Overdue',t.arrears]);
     html+=switcher(tabs);
     const fields=filters()+studentFilters();
+    if(s.tab==='instalments'){
+      const list=rows.filter(r=>r.portions>1).flatMap(r=>schedule(r).map((x,j)=>{
+        const state=x.out===0?'Settled':x.due<today()?'Overdue':'Scheduled';
+        return {values:[label(r.studentId),r.number,j+1,x.due,x.charge,x.applied,x.out,state],
+          cells:[nameCell(r),link('bill',r.number,r.id),txt(j+1),dateText(x.due),money(x.charge),money(x.applied),money(x.out),status(state)]};
+      }));
+      return html+table('Instalment schedule',['Learner','Invoice','No.','Due','#Charge','#Covered','#Balance','Status'],list,fields,true,'No split invoices. Use Split into instalments when creating an invoice.');
+    }
     if(s.tab==='invoices'||s.tab==='arrears') {
       const arrears=s.tab==='arrears';
       const set=rows.filter(r=>arrears?r.status==='Overdue':!s.status||s.status===r.status);
       const list=set.map(r=>({
-        values:[label(r.studentId),r.number,r.item,termOf(r),r.due,r.net,r.paid,r.balance,r.status],
-        cells:[nameCell(r),link('bill',r.number,r.id)+small(r.item),dateText(r.due)+small(termOf(r)),money(r.net),money(r.paid),'<strong>'+money(r.balance)+'</strong>',status(r.status)],
+        values:[label(r.studentId),r.number,r.item,termOf(r),r.nextDue,r.net,r.paid,arrears?r.late:r.balance,r.status],
+        cells:[nameCell(r),link('bill',r.number,r.id)+small(r.item),dateText(r.nextDue)+small(termOf(r)),money(r.net),money(r.paid),'<strong>'+money(arrears?r.late:r.balance)+'</strong>',status(r.status)],
         actions:canPay&&r.balance>0?link('payInvoice','Pay',r.id):link('bill','View',r.id)
       }));
-      return html+table(arrears?'Overdue invoices':'Learner invoices',['Learner','Invoice','Due date','#Net billed','#Paid','#Balance','Status'],list,fields+(arrears?'':dropdown('status','All statuses',['Settled','Overdue','Part paid','Unpaid','Credit'])),true,arrears?'No overdue invoices in this view.':'No invoices in this view.',['Learner','Invoice','Item','Term','Due date','#Net billed','#Paid','#Balance','Status']);
+      return html+table(arrears?'Overdue invoices':'Learner invoices',['Learner','Invoice','Due date','#Net billed','#Paid',arrears?'#Overdue':'#Balance','Status'],list,fields+(arrears?'':dropdown('status','All statuses',['Settled','Overdue','Part paid','Unpaid','Credit'])),true,arrears?'No overdue invoices in this view.':'No invoices in this view.',['Learner','Invoice','Item','Term','Due date','#Net billed','#Paid',arrears?'#Overdue':'#Balance','Status']);
     }
     if(s.tab==='payments') {
       const items=db.payments.filter(p=>ids.has(p.invoiceId)&&(!s.method||p.method===s.method)).reverse().sort(byDate);
@@ -1281,6 +1587,20 @@ const Finance = (() => {
         return {values:[p.date,label(p.studentId),p.number,p.method,p.reference,p.amount,state],cells:[dateText(p.date),nameCell(p),link('receipt',p.number,p.id),txt(p.method),txt(p.reference || '—'),money(p.amount),status(state)],actions:link('receipt','View receipt',p.id)};
       });
       return html+table('Payments & receipts',['Date','Learner','Receipt','Method','Reference','#Amount','Status'],list,fields+dropdown('method','All methods',methods));
+    }
+    if(s.tab==='awards'){
+      const selected=db.bursaries.filter(a=>a.type==='Bursary'&&ids.has(a.invoiceId)&&(!s.status||a.status===s.status));
+      const booked=awardTotals();
+      const list=selected.sort(byDate).map(a=>{
+        const source=get('invoices',a.invoiceId),applied=ok(a)?a.amount:0;
+        const ref=a.awardRef||'Legacy',who=a.sponsor||a.reason||'Unspecified';
+        const limit=a.limit||'',remaining=limit===''?'':limit-(booked.get(a.awardRef)||0);
+        const state=a.status==='Approved'?'Beneficiary':a.status;
+        return {values:[who,ref,label(a.studentId),source.item,source.number,a.amount,applied,limit,remaining,state],
+           cells:[txt(who),link('review',ref,a.id),nameCell(a),txt(source.item),link('bill',source.number,source.id),money(a.amount),money(applied),limit?money(limit):'—',limit?money(remaining):'—',status(state)]};
+      });
+      return html+note('Search by sponsor or application reference. Applied is per invoice. The award limit and remaining funds repeat across linked invoices and include all terms. Legacy requests may not have a limit.')+
+        table('Sponsor & beneficiary report',['Sponsor','Award','Learner','Item','Invoice','#Requested','#Applied','#Limit','#Remaining','Status'],list,fields+dropdown('status','All statuses',['Pending','Approved','Rejected']));
     }
     if(s.tab==='bursaries') {
       const list=db.bursaries.filter(a=>ids.has(a.invoiceId)&&(!s.status||s.status===a.status)).sort(byDate).map(a=>({
@@ -1299,7 +1619,7 @@ const Finance = (() => {
   }
   // Printable financial records. A reprint never issues another payment.
   function documentView(title,html,actions='',wide=false,printTitle=title) {
-    paper={title:printTitle,html:'<div class="fin fin-paper">'+html+'</div>'};
+    paper={owner:user,title:printTitle,html:'<div class="fin fin-paper">'+html+'</div>'};
     modal(title,paper.html+'<div class="actions">'+actions+cta('docPrint','Print','Printer')+'</div>',wide);
   }
   function statement(id) {
@@ -1317,8 +1637,9 @@ const Finance = (() => {
     if(!r) return toast('Invoice unavailable.');
     const related=db.payments.filter(p=>p.invoiceId===id).sort(byDate);
     const records=related.map(p=>[dateText(p.date),link('receipt',p.number,p.id),txt(p.method),hasReversal(p.id)?'Reversed':money(p.amount)]);
-    const html=details([['Learner',label(r.studentId)],['Class',classLabel(r.classId)],['Invoice',r.number],['Term',termOf(r)],['Issue date',fmtDate(r.date)],['Due date',fmtDate(r.due)]])+
+    const html=details([['Learner',label(r.studentId)],['Class',classLabel(r.classId)],['Invoice',r.number],['Term',termOf(r)],['Issue date',fmtDate(r.date)],[r.portions>1?'First due date':'Due date',fmtDate(r.due)]])+
       htmlTable(['Item','#Gross','#Relief','#Paid'],[[txt(r.item),money(r.amount),money(r.adjusted),money(r.paid)]])+summary('Balance due',r.balance)+
+      (r.portions>1?'<h3>Instalments</h3>'+htmlTable(['Due date','#Charge','#Covered','#Balance'],schedule(r).map(x=>[dateText(x.due),money(x.charge),money(x.applied),money(x.out)]))+note('Amounts covered include approved relief and payments.'):'')+
       (records.length?htmlTable(['Date','Receipt','Method','#UGX'],records):'');
     documentView('Fee invoice',html,btn('statement','Statement','',r.studentId)+(r.balance>0&&canPost('bursaries')?btn('adjust','Adjust','',id):'')+(r.balance>0&&canPost('payments')?btn('payInvoice','Record payment','Wallet',id):''));
   }
@@ -1333,7 +1654,11 @@ const Finance = (() => {
   }
   let submitter=null;
   function ask(title,fields,submitLabel,apply,wide=false) {
-    submitter=apply;
+    const owner=user;
+    submitter=async data=>{
+      if(owner!==user||!owner||mode!=='cloud')throw Error('Reopen this action from your current account.');
+      return apply(data);
+    };
     modal(title,'<form id="finForm" class="stack fin">'+fields+'<p class="fin-error" role="alert" hidden></p><div class="actions">'+btn('cancel','Cancel')+'<button class="btn primary" type="submit">'+txt(submitLabel)+'</button></div></form>',wide);
   }
   function rate(id) {
@@ -1363,11 +1688,11 @@ const Finance = (() => {
     if(!eligible.length) return toast('No unbilled learners match this rate.');
     const count=eligible.length, preview=eligible.map(r=>r.id).join(',');
     ask('Bill a class','<div class="fin-paper">'+details([['Class',classLabel(f.classId)],['Fee item',f.item],['Term',termOf(f)],['Category',f.category],['Learners',count],['Per learner','UGX '+money(f.amount)]])+summary('Total to bill',count*f.amount)+note('Active learners who already have this fee item for the selected term are excluded.')+'</div>'+
-      input('due','Payment due date',today(),'date','required min="'+txt(today())+'"'),
+      input('due','First payment due',today(),'date','required min="'+txt(today())+'"')+planFields(),
       'Issue '+count+' invoices',async v=>{
         const selected=candidates(f);
         if(selected.map(r=>r.id).join(',')!==preview) throw Error('The roster changed. Reopen this form.');
-        await commit(selected.map(r=>({kind:'invoices',record:invoiceRecord(r,f.item,f.amount,today(),v.due,f)})),count+' invoices issued.');
+        await commit(selected.map(r=>({kind:'invoices',record:{...invoiceRecord(r,f.item,f.amount,today(),v.due,f),...plan(v,f.amount)}})),count+' invoices issued.');
       });
   }
   function quickLookup(kind,rows,toPair) {
@@ -1384,13 +1709,13 @@ const Finance = (() => {
     const list=studentsSorted(), term=current(), toPair=r=>[r.id,label(r.id)+' · '+classLabel(r.classId)];
     if(!list.length) return toast('Register an active learner first.');
     ask('New invoice',note('Billing period · '+termOf(term))+searchField()+chooser('studentId','Learner',[['','Select a learner'],...list.map(toPair)],id)+
-      chooser('rate','Fee structure',[['','Custom charge']])+input('item','Fee item','Tuition','text','required maxlength="70" list="fi-items"')+'<datalist id="fi-items">'+options(categories)+'</datalist>'+cost()+split(formDate('Issue date'),input('due','Due date',today(),'date')),
+      chooser('rate','Fee structure',[['','Custom charge']],'',false)+input('item','Fee item','Tuition','text','required maxlength="70" list="fi-items"')+'<datalist id="fi-items">'+options(categories)+'</datalist>'+cost()+split(formDate('Issue date'),input('due','First payment due',today(),'date'))+planFields(),
       'Issue invoice',async v=>{
         const r=learner(v.studentId);
         if(r.status!=='Active'||!v.item) throw Error('Select an active learner and enter a fee item.');
         if(v.date>v.due) throw Error('The due date must fall on or after the issue date.');
         if(alreadyBilled(r,v.item,term)) throw Error('This learner already has an invoice for this item and term. Choose another fee item or request an adjustment.');
-        const rec=invoiceRecord(r,v.item,positive(v.amount),v.date,v.due,term);
+        const rec={...invoiceRecord(r,v.item,positive(v.amount),v.date,v.due,term),...plan(v,positive(v.amount))};
         if(await save('invoices',rec,'Invoice issued.')) bill(rec.id);
       });
     const f=$('#finForm').elements;
@@ -1407,6 +1732,17 @@ const Finance = (() => {
     f.studentId.addEventListener('change',eligibleRates);f.rate.addEventListener('change',setRate);eligibleRates();
     quickLookup('studentId',list,toPair);
   }
+  function awardTotals(){
+    const map=new Map();
+    for(const a of db.bursaries)if(ok(a)&&a.type==='Bursary'&&a.awardRef)map.set(a.awardRef,(map.get(a.awardRef)||0)+a.amount);
+    return map;
+  }
+  function awardFields(){
+    return '<div class="stack" id="awardFields">'+note('Apply to the selected invoice. Reuse one award reference for all covered fee items of the same pupil. The director reviews each request.')+
+      split(input('sponsor','Sponsor or funding source','','text','maxlength="90"'),input('awardRef','Application / award reference','','text','maxlength="48"'))+
+      cost('limit','Total award limit (UGX)')+input('support','Supporting evidence or file reference','','text','maxlength="240"')+
+      note('Reference the approved school file. Do not enter sensitive medical or family details.')+'</div>';
+  }
   function collectForm(studentId='',id='',adjust=false) {
     if(!canPost(adjust?'bursaries':'payments')) return toast('This action requires finance access.');
     const list=balanceRows().filter(i=>i.balance>0&&(!studentId||i.studentId===studentId)&&(!id||i.id===id)).sort((a,b)=>String(a.due).localeCompare(String(b.due)));
@@ -1416,14 +1752,20 @@ const Finance = (() => {
     ask(adjust?'Request adjustment':'Record payment',(studentId||id?'':searchField())+
       chooser('invoiceId','Unpaid invoice',[['','Select an invoice'],...list.map(pair)],selected)+
       '<div class="fin-paper" id="fiDue"></div>'+cost()+
-      (adjust?chooser('type','Adjustment type',types)+input('reason','Sponsor or reason','','text','required maxlength="160"')+note('The balance changes once a reviewer approves the adjustment.'):
+      (adjust?chooser('type','Adjustment type',types)+input('reason','Reason for application','','text','required maxlength="160"')+awardFields()+note('A different director must approve the adjustment. If there is one director, ask an administrator or bursar to submit the request.'):
        split(formDate('Payment date'),chooser('method','Method',methods))+input('reference','Transaction reference','','text','maxlength="100" placeholder="Required for bank or mobile money"')+note('Record funds already received. This form does not initiate a transfer.')),
       adjust?'Submit for review':'Save payment',async v=>{
         const i=balanceRows().find(r=>r.id===v.invoiceId), amount=positive(v.amount);
         if(!i||amount>i.balance) throw Error('The amount exceeds the current invoice balance.');
         if(adjust) {
           if(!v.reason) throw Error('Enter the sponsor or a reason.');
-          return requestAdjustment(i,v.type,v.reason,amount);
+          if(v.type!=='Bursary')return requestAdjustment(i,v.type,v.reason,amount);
+          const awardRef=v.awardRef.toUpperCase(),limit=positive(v.limit);
+          if(!v.sponsor||!v.support||!/^[-A-Z0-9_./]{1,48}$/.test(awardRef))throw Error('Enter the sponsor, evidence and an award reference using letters, digits, dots, underscores, hyphens or slashes.');
+          const existing=db.bursaries.filter(a=>a.awardRef===awardRef&&a.status!=='Rejected');
+          if(existing.some(a=>a.studentId!==i.studentId||a.sponsor!==v.sponsor||a.limit!==limit))throw Error('That reference already belongs to a different learner, sponsor or award limit.');
+          if(amount+(awardTotals().get(awardRef)||0)>limit)throw Error('The requested amount exceeds available award funds.');
+          return requestAdjustment(i,v.type,v.reason,amount,'',{awardRef,sponsor:v.sponsor,limit,support:v.support});
         }
         if(v.date<i.date) throw Error('The payment date cannot be earlier than the invoice.');
         if(v.method!=='Cash'&&!v.reference) throw Error('Enter the bank or mobile money reference.');
@@ -1440,16 +1782,21 @@ const Finance = (() => {
       if(f.date) f.date.min=row?.date || '';
     }
     f.invoiceId.addEventListener('change',showDue);showDue();
+    if(adjust){
+      const group=$('#awardFields'),type=f.namedItem('type');
+      const update=()=>{group.hidden=type.value!=='Bursary';group.style.display=group.hidden?'none':'';group.querySelectorAll('input').forEach(el=>{el.disabled=group.hidden;el.required=!group.hidden})};
+      type.addEventListener('change',update);update();
+    }
     if(f.method) f.method.addEventListener('change',()=>{f.reference.required=f.method.value!=='Cash'});
     if(!studentId&&!id) quickLookup('invoiceId',list,pair);
   }
-  async function requestAdjustment(i,type,reason,amount,paymentId='') {
-    await save('bursaries',{id:uid(),studentId:i.studentId,invoiceId:i.id,year:i.year,term:i.term,date:today(),paymentId,type,reason,amount,status:'Pending',creator:user.id},'Request submitted for review.');
+  async function requestAdjustment(i,type,reason,amount,paymentId='',award={}) {
+    await save('bursaries',{id:uid(),studentId:i.studentId,invoiceId:i.id,year:i.year,term:i.term,date:today(),paymentId,type,...award,reason,amount,status:'Pending',creator:user.id},'Request submitted for review.');
   }
   function reverse(id) {
     if(!canPost('bursaries')) return;
     const p=get('payments',id), i=get('invoices',p.invoiceId);
-    ask('Request payment reversal',note(label(p.studentId)+' · '+p.number+' · UGX '+money(p.amount))+input('reason','Reason for reversal','','text','required maxlength="160"')+note('Approval restores this amount to the invoice balance. The original receipt stays in the records.'),
+    ask('Request payment reversal',note(label(p.studentId)+' · '+p.number+' · UGX '+money(p.amount))+input('reason','Reason for reversal','','text','required maxlength="160"')+note('A different director must approve the reversal. If there is one director, ask an administrator or bursar to submit it. Approval restores the balance and preserves the receipt.'),
       'Submit for review',async v=>{
         if(!v.reason) throw Error('Enter the reason for this reversal.');
         if(db.bursaries.some(r=>r.paymentId===id&&r.status!=='Rejected')) throw Error('There is already a request for this payment.');
@@ -1458,7 +1805,7 @@ const Finance = (() => {
   }
   function review(id) {
     const a=get('bursaries',id), i=get('invoices',a.invoiceId);
-    const html=details([['Learner',label(a.studentId)],['Invoice',i.number],['Type',a.type],['Status',a.status],['Requested',fmtDate(a.date)],['Sponsor or reason',a.reason],...(a.paymentId?[['Receipt',get('payments',a.paymentId).number]]:[])])+summary('Amount',a.amount);
+    const html=details([['Learner',label(a.studentId)],['Invoice',i.number],['Type',a.type],['Status',a.status],['Requested',fmtDate(a.date)],['Reason',a.reason],...(a.awardRef?[['Award reference',a.awardRef],['Sponsor',a.sponsor],['Fee item',i.item],['Evidence',a.support],['Limit',money(a.limit)],['Unspent after approvals',money(a.limit-(awardTotals().get(a.awardRef)||0))]]:[]),...(a.paymentId?[['Receipt',get('payments',a.paymentId).number]]:[])])+summary('Amount',a.amount);
     documentView('Adjustment request',html+(a.status==='Pending'&&!canReview(a)?note('A different authorised reviewer must approve this request.'):''),
       canReview(a)?btn('reject','Reject','',id,'btn danger')+btn('approve','Approve','Check',id):'');
   }
@@ -1476,20 +1823,20 @@ const Finance = (() => {
   const isCash = c => chart().some(a=>a.code===c&&a.cash);
   const describe = c => {const a=chart().find(a=>a.code===c);return a?c+' · '+a.name:c};
   const classify = c => chart().find(a=>a.code===c)?.type;
-  function ledger() {
-    const list=[...db.entries];
+  function ledger(scope=db) {
+    const list=[...scope.entries];
     function post(r,date,debit,credit,amount,description,reference,department='Administration') {
       if(amount>0) list.push({date,debit,credit,amount,description,reference,year:r.year,term:r.term,department});
     }
-    const invoiceIndex=new Map(db.invoices.map(i=>[i.id,i]));
-    const paymentIndex=new Map(db.payments.map(p=>[p.id,p]));
-    for(const i of db.invoices) post(i,i.date,'1100','4000',i.amount,i.item,i.number);
-    for(const p of db.payments) post(p,p.date,cashCode(p.method),'1100',p.amount,'Fee payment',p.number);
-    for(const a of db.bursaries.filter(ok)) {
+    const invoiceIndex=new Map(scope.invoices.map(i=>[i.id,i]));
+    const paymentIndex=new Map(scope.payments.map(p=>[p.id,p]));
+    for(const i of scope.invoices) post(i,i.date,'1100','4000',i.amount,i.item,i.number);
+    for(const p of scope.payments) post(p,p.date,cashCode(p.method),'1100',p.amount,'Fee payment',p.number);
+    for(const a of scope.bursaries.filter(ok)) {
       const p=paymentIndex.get(a.paymentId), reversal=a.type==='Reversal';
       post(a,a.approvedDate,reversal?'1100':'5200',reversal?cashCode(p?.method):'1100',a.amount,a.type,reversal?p?.number:invoiceIndex.get(a.invoiceId)?.number);
     }
-    for(const r of db.payroll.filter(a=>ok(a)||a.status==='Paid')) {
+    for(const r of scope.payroll.filter(a=>ok(a)||a.status==='Paid')) {
       const reference=numId('PAY',r.id), desc='Payroll · '+r.month;
       for(const [key,code] of [['amount','2100'],['paye','2110'],['pension','2120'],['other','2130']]) post(r,r.approvedDate,'5100',code,r[key],desc,reference,r.department);
       if(r.status==='Paid') post(r,r.paidDate,'2100',cashCode(r.method),r.amount,'Salary payment',reference,r.department);
@@ -1512,8 +1859,9 @@ const Finance = (() => {
     const total=t=>sum(tb.filter(a=>a.type===t),'net');
     const income=total('Income'), expense=total('Expense'), cash=sum(tb.filter(a=>a.cash),'net');
     const entryAction=canPost('entries')?cta('entry','New entry','Plus'):'';
+    const extraTools=btn('yearly','Financial year','CalendarDays');
     const buttons=s.tab==='budgets'&&canPost('budgets')?btn('budget','Set budget','Plus'):s.tab==='accounts'&&canPost('accounts')?btn('account','Add account','Plus'):s.tab==='cash'?btn('reconcile','Reconcile','Landmark'):'';
-    let html='<div class="pagehead">'+promptTitle('Accounting',periodLabel()+' · Ugandan shillings')+'<div class="fin-btns">'+buttons+entryAction+'</div></div>';
+    let html='<div class="pagehead">'+promptTitle('Accounting',periodLabel()+' · Ugandan shillings')+'<div class="fin-btns">'+extraTools+buttons+entryAction+'</div></div>';
     const f=filters(true);
     html+=kpis(['Wallet','Income',income],['Receipt','Expenditure',expense],['ChartColumn','Surplus',income-expense],['Landmark','Net cash flow',cash])+switcher(accountTabs);
     if(s.tab==='entries') {
@@ -1603,19 +1951,121 @@ const Finance = (() => {
         await save('entries',{...current(),...v,amount:positive(v.amount)},'Entry posted.');
       },true);
   }
+  function reportPaper(title,about,headers,rows,end=''){
+    const display=rows.map(r=>r.map(x=>typeof x==='number'?money(x):txt(x)));
+    documentView(title,about+htmlTable(headers,display)+end,btn('paperCsv','Export CSV','Download')+btn('paperExcel','Excel','Download'),true);
+    paper.data=[headers.map(x=>x.replace(/^#/,'')),...rows];
+    paper.owner=user;
+  }
+  function yearly(){
+    const year=today().slice(0,4);
+    ask('Financial year',note('Choose the first month of a 12-month period. Earlier postings form the opening balances. The report includes all school terms.')+
+      input('start','First month',year+'-01','month','required min="1901-01" max="2199-12"'),'Generate statement',v=>{
+        if(!/^(19|20|21)\d{2}-(0[1-9]|1[0-2])$/.test(v.start))throw Error('Enter a valid starting month.');
+        const start=v.start+'-01',next=(Number(start.slice(0,4))+1)+start.slice(4),end=dateOffset(-1,next);
+        const all=ledger(),currentYear=all.filter(r=>r.date>=start&&r.date<next);
+        const prev=trialBalance(all.filter(r=>r.date<start)),during=trialBalance(currentYear),last=trialBalance(all.filter(r=>r.date<next));
+        const netRoll=(r)=>r.debit-r.credit;
+        const rows=during.map((r,j)=>[r.code,r.name,netRoll(prev[j]),r.debit,r.credit,netRoll(last[j])]);
+        const netType=t=>sum(during.filter(a=>a.type===t),'net');
+        const debit=sum(during,'debit'),credit=sum(during,'credit');
+        const ok=rows.every(r=>r[2]+r[3]-r[4]===r[5])&&debit===credit&&sum(prev,'debit')===sum(prev,'credit');
+        rows.push(['','Total',sum(prev,'debit')-sum(prev,'credit'),debit,credit,sum(last,'debit')-sum(last,'credit')]);
+        reportPaper('Financial year · '+v.start,details([['Start',fmtDate(start)],['End',fmtDate(end)],['Journal lines',String(currentYear.length)],['Reconciliation',ok?'Balanced':'Review required']])+
+          note('Signed account values are debits less credits in UGX. Verify the opening figures against the school’s approved accounts.'),
+          ['Code','Account','#Opening','#Debits','#Credits','#Closing'],rows,
+          summary('Annual income',netType('Income'))+summary('Annual expenditure',netType('Expense'))+summary('Annual surplus or deficit',netType('Income')-netType('Expense')));
+      });
+  }
+  function statementLines(text,date){
+    const rows=text?text.split(/\r?\n/).map(x=>x.trim()).filter(Boolean):[];
+    if(rows.length>3000)throw Error('Compare a maximum of 3,000 rows at a time.');
+    return rows.map((line,i)=>{
+      const fields=line.split(/[,\t]/).map(x=>x.trim()),[day,ref,signed]=fields;
+      if(fields.length!==3||!/^\d{4}-\d{2}-\d{2}$/.test(day)||!Number.isFinite(+asDate(day))||dateOffset(0,day)!==day||day>date||
+         !ref||ref.length>160||!/^[-+]?[1-9]\d{0,11}$/.test(signed))
+        throw Error('Check statement row '+(i+1)+'. Use YYYY-MM-DD, reference, signed whole UGX without thousands separators.');
+      return {day,ref,value:Number(signed)};
+    });
+  }
   function reconcile() {
     const bank=chart().filter(a=>a.cash).map(a=>[a.code,describe(a.code)]);
-    ask('Reconcile a closing balance',note('Use a statement closing balance to compare all recorded entries through the selected date.')+chooser('code','Account',bank,'1010')+formDate('Statement date')+cost('amount','Statement balance (UGX)','',-999999999999),'Compare balances',async v=>{
-      const items=ledger().filter(e=>e.date<=v.date&&(e.debit===v.code||e.credit===v.code));
-      const recorded=sum(items.filter(e=>e.debit===v.code))-sum(items.filter(e=>e.credit===v.code));
-      const diff=Number(v.amount)-recorded;
-      documentView('Balance reconciliation',details([['Account',describe(v.code)],['Date',fmtDate(v.date)],['Statement','UGX '+money(v.amount)],['Records','UGX '+money(recorded)]])+summary('Difference',diff)+note(diff?'Check the cashbook against the statement for missing entries or timing differences.':'Closing balances match.')+htmlTable(['Date','Reference','#In','#Out'],items.map(r=>[dateText(r.date),txt(r.reference),r.debit===v.code?money(r.amount):'—',r.credit===v.code?money(r.amount):'—'])),'',true);
-    });
+    ask('Reconcile a closing balance',note('Compare all postings up to the statement date. For individual matching, paste statement rows below, one line per transaction without a heading.')+
+      chooser('code','Account',bank,'1010')+formDate('Statement date')+cost('amount','Statement balance (UGX)','',-999999999999)+
+      '<label>Statement transactions (optional)<textarea name="statement" rows="5" maxlength="500000" placeholder="YYYY-MM-DD,reference,signed UGX"></textarea></label>'+
+      note('Use commas or tabs. Receipts are positive and withdrawals negative. A match needs the same date, amount and receipt or transaction reference. Statement rows stay in this comparison only.'),
+      'Compare balances',v=>{
+        const items=ledger().filter(e=>e.date<=v.date&&(e.debit===v.code||e.credit===v.code));
+        const recorded=sum(items.filter(e=>e.debit===v.code))-sum(items.filter(e=>e.credit===v.code));
+        const diff=Number(v.amount)-recorded;
+        const lines=statementLines(v.statement,v.date), first=lines.map(r=>r.day).sort()[0]||'';
+        const refMap=new Map(db.payments.map(p=>[p.number,p.reference]));
+        const ledgerRows=items.filter(r=>!first||r.date>=first).map(e=>({
+          day:e.date,ref:e.reference,other:refMap.get(e.reference),value:e.debit===v.code?e.amount:-e.amount,matched:false}));
+        const buckets=new Map();
+        const key=(d,r,n)=>JSON.stringify([d,clean(r),n]);
+        for(const row of ledgerRows)for(const ref of new Set([row.ref,row.other].filter(Boolean))){
+          const k=key(row.day,ref,row.value);
+          if(!buckets.has(k))buckets.set(k,[]);
+          buckets.get(k).push(row);
+        }
+        const rows=lines.map(x=>{
+          const block=buckets.get(key(x.day,x.ref,x.value)), match=block?.find(y=>!y.matched);
+          if(match)match.matched=true;
+          return [x.day,x.ref,match?.ref||'',x.value,match?'Matched':'Statement only'];
+        });
+        for(const r of ledgerRows)if(!r.matched)rows.push([r.day,'',r.ref,r.value,first?'Cashbook only':'Recorded']);
+        const pending=rows.filter(r=>r[4]!=='Matched').length;
+        const message=first?'Compared from '+fmtDate(first)+' through '+fmtDate(v.date)+'. '+pending+' unmatched entries. Check dates and references before making adjustments.':'No statement rows were pasted. Only closing balances were compared.';
+        reportPaper('Bank reconciliation',details([['Account',describe(v.code)],['Date',fmtDate(v.date)],['Statement','UGX '+money(v.amount)],['Records','UGX '+money(recorded)]])+summary('Difference',diff)+note(message),
+          ['Date','Statement ref.','Cashbook ref.','#Signed UGX','Result'],rows);
+      },true);
+  }
+  const prepares=()=>canPost('payroll')&&['admin','bursar'].includes(user.role);
+  const dutyText='Three separate officers are required. An administrator or bursar prepares the payslip, the director approves it and a different bursar records the transfer.';
+  function salarySchedule(){
+    if(!sees('payroll'))return;
+    ask('Salary payment schedule',input('month','Pay month',s.month||today().slice(0,7),'month')+
+      chooser('scope','Include',[['Approved','Approved and unpaid'],['Paid','Paid'],['All','Approved and paid']])+note('This list covers the whole pay month. Pending and rejected slips are excluded.'),
+      'View schedule',v=>{
+        const rows=db.payroll.filter(r=>r.month===v.month&&['Approved','Paid'].includes(r.status)&&(v.scope==='All'||v.scope===r.status)).sort((a,b)=>a.department.localeCompare(b.department));
+        if(!rows.length)throw Error('No matching payslips for the selected month.');
+        const data=rows.map(r=>{
+          const person=get('teachers',r.teacherId);
+          return [numId('PAY',r.id),person.code,person.name,r.department,r.amount,r.status,r.method||'',r.paidDate||''];
+        });
+        reportPaper('Salary schedule · '+v.month,note('Financial record for authorised staff. This document does not transfer funds.'),
+          ['Reference','Staff ID','Name','Department','#Net pay','Status','Method','Paid on'],data,
+          summary('Approved and unpaid',sum(rows.filter(ok)))+summary('Already paid',sum(rows.filter(r=>r.status==='Paid'))));
+      });
+  }
+  const bp=(value,rate)=>Math.floor(value/10000)*rate+Math.floor(((value%10000)*rate+5000)/10000);
+  function calculateDeductions(raw){
+    const asRate=s=>{
+      if(!/^\d{1,3}(\.\d{1,2})?$/.test(s)||Number(s)>100)throw Error('Use a percentage from 0 to 100 with up to two decimal places.');
+      return Math.round(Number(s)*100);
+    };
+    const gross=positive(raw.basic)+positive(raw.allowance,true);
+    const taxable=positive(raw.taxable,true),floor=positive(raw.floor,true),fixed=positive(raw.fixed,true);
+    const rate=asRate(raw.taxRate), pensionable=positive(raw.pensionable,true), pensionRate=asRate(raw.pensionRate);
+    if(taxable<floor||taxable>gross||pensionable>gross)throw Error('Check the band threshold, taxable pay and pensionable pay against the gross salary.');
+    const paye=fixed+bp(taxable-floor,rate),pension=bp(pensionable,pensionRate);
+    if(paye>taxable)throw Error('The calculated PAYE exceeds the taxable pay.');
+    return {paye,pension,calculation:{taxable,floor,fixed,rate,pensionable,pensionRate,source:raw.source.trim()}};
+  }
+  function formulaInputs(){
+    const rate=(name,label)=>input(name,label,'','number','required min="0" max="100" step="0.01"');
+    return chooser('calcMethod','How to determine deductions',[['manual','Enter verified amounts'],['band','Calculate from approved band']])+
+      '<div class="stack" id="payRules">'+note('Use the approved band for this employee and month. PAYE equals fixed tax plus the percentage on pay above the threshold. Pension uses the pensionable amount. Each rounds to the nearest whole shilling.')+
+      input('source','Approved schedule reference and effective date','','text','maxlength="100" required')+
+      split(cost('taxable','Taxable pay','',0),cost('floor','Band threshold','',0))+
+      split(cost('fixed','Fixed tax at threshold','',0),rate('taxRate','Marginal tax rate (%)'))+
+      split(cost('pensionable','Pensionable pay','',0),rate('pensionRate','Employee pension rate (%)'))+'</div>';
   }
   function payrollView() {
     const rows=db.payroll.filter(r=>inPeriod(r,s)&&(!s.month||r.month===s.month)&&(!s.status||s.status===r.status)).sort((a,b)=>b.month.localeCompare(a.month));
     const running=rows.filter(r=>r.status!=='Rejected');
-    const html='<div class="pagehead">'+promptTitle('Payroll',periodLabel()+' · Ugandan shillings')+(canPost('payroll')?cta('prepare','Prepare payslip','Plus'):'')+'</div>'+
+    const html='<div class="pagehead">'+promptTitle('Payroll',periodLabel()+' · Ugandan shillings')+'<div class="fin-btns">'+btn('salarySchedule','Payment schedule','CalendarDays')+(prepares()?cta('prepare','Prepare payslip','Plus'):'')+'</div></div>'+note(dutyText)+
       kpis(['Briefcase','Gross pay',sum(running,'basic')+sum(running,'allowance')],['Clock','Pending review',sum(running.filter(r=>r.status==='Pending'))],['Check','Approved net pay',sum(running.filter(r=>ok(r)))],['Wallet','Paid',sum(running.filter(r=>r.status==='Paid'))]);
     const items=rows.map(r=>{
       const employee=get('teachers',r.teacherId);
@@ -1624,38 +2074,59 @@ const Finance = (() => {
     });
     return html+table('Payroll records',['Month','Staff member','Department','#Gross','#Deductions','#Net pay','Status'],items,filters(true)+dropdown('status','All statuses',['Pending','Approved','Paid','Rejected']));
   }
-  const canPaySalary = r => canPost('payroll') && ok(r) && (r.approver!==user.id);
+  const canPaySalary = r => canPost('payroll') && user.role==='bursar' && ok(r) && r.creator && r.approver && r.approver!==user.id && r.creator!==user.id;
   function prepare() {
-    if(!canPost('payroll')) return;
+    if(!prepares()) return;
     const staff=db.teachers.filter(r=>!r._sample&&r.status==='Active').sort((a,b)=>a.name.localeCompare(b.name));
     if(!staff.length) return toast('Add an active staff member first.');
     ask('Prepare payslip',note('Use payroll amounts and deductions verified by the school. All amounts are in UGX.')+
       chooser('teacherId','Staff member',[['','Choose staff member'],...staff.map(r=>[r.id,r.name+' · '+r.code])])+
       split(input('month','Pay month',today().slice(0,7),'month'),chooser('department','Department',departments))+
       split(cost('basic','Basic salary'),cost('allowance','Allowances',0,0))+
-      split(cost('paye','PAYE',0,0),cost('pension','Employee pension / NSSF',0,0))+
+      formulaInputs()+split(cost('paye','PAYE',0,0),cost('pension','Employee pension / NSSF',0,0))+
       cost('other','Other deductions',0,0)+'<div class="fin-paper" id="fiNet"></div>',
       'Submit for review',async v=>{
         if(!/^\d{4}-\d{2}$/.test(v.month)) throw Error('Enter a valid pay month.');
         if(db.payroll.some(r=>r.teacherId===v.teacherId&&r.month===v.month&&r.status!=='Rejected')) throw Error('A payslip already exists for this employee and month.');
-        for(const k of ['basic','allowance','paye','pension','other']) v[k]=positive(v[k],k!=='basic');
+        const raw=v;
+        v={teacherId:raw.teacherId,month:raw.month,department:raw.department};
+        for(const k of ['basic','allowance','other']) v[k]=positive(raw[k],k!=='basic');
+        if(raw.calcMethod==='band'){
+          if(!raw.source)throw Error('Enter the approved schedule reference and date.');
+          Object.assign(v,calculateDeductions(raw));
+        }else{
+          v.paye=positive(raw.paye,true);v.pension=positive(raw.pension,true);
+        }
         const amount=v.basic+v.allowance-v.paye-v.pension-v.other;
         if(amount<=0) throw Error('Deductions must be less than gross pay.');
         await save('payroll',{...current(),...v,amount:positive(amount),creator:user.id,status:'Pending',date:today()},'Payslip submitted for review.');
       });
     const f=$('#finForm');
     function preview() {
+      const use=f.elements.namedItem('calcMethod').value==='band',group=$('#payRules');
+      group.style.display=use?'':'none';
+      group.querySelectorAll('input').forEach(el=>{el.disabled=!use});
+      const tax=f.elements.namedItem('paye'),pension=f.elements.namedItem('pension');
+      tax.readOnly=pension.readOnly=use;
       const data=Object.fromEntries(new FormData(f));
+      if(use){
+        try{
+          const calc=calculateDeductions(data);
+          tax.value=data.paye=calc.paye;pension.value=data.pension=calc.pension;
+        }catch(e){tax.value=pension.value='';$('#fiNet').innerHTML=note(e.message);return}
+      }
       const v=k=>Number(data[k]||0);
       $('#fiNet').innerHTML=summary('Net pay',v('basic')+v('allowance')-v('paye')-v('pension')-v('other'));
     }
-    f.addEventListener('input',preview);preview();
+    f.addEventListener('input',preview);f.addEventListener('change',preview);preview();
   }
   function payslip(id) {
     const r=get('payroll',id), staff=get('teachers',r.teacherId);
     if(!r.id) return toast('Payslip unavailable.');
     const parts=[['Basic salary',r.basic],['Allowances',r.allowance],['Gross pay',r.basic+r.allowance],['PAYE',r.paye],['Employee pension / NSSF',r.pension],['Other deductions',r.other]];
-    const html=details([['Staff member',staff.name],['Staff number',staff.code],['Pay month',r.month],['Department',r.department],['Reference',numId('PAY',r.id)],['Status',r.status],...(r.status==='Paid'?[['Paid on',fmtDate(r.paidDate)],['Method',r.method]]:[])])+htmlTable(['Component','#UGX'],parts.map(([k,v])=>[txt(k),money(v)]))+summary('Net pay',r.amount)+
+    const calc=r.calculation;
+    const breakdown=calc?details([['Schedule',calc.source],['Taxable pay',money(calc.taxable)],['Threshold',money(calc.floor)],['Fixed tax',money(calc.fixed)],['Marginal rate',calc.rate/100+'%'],['Pensionable pay',money(calc.pensionable)],['Pension rate',calc.pensionRate/100+'%']]):note('Deductions entered manually.');
+    const html=details([['Staff member',staff.name],['Staff number',staff.code],['Pay month',r.month],['Department',r.department],['Reference',numId('PAY',r.id)],['Status',r.status],...(r.status==='Paid'?[['Paid on',fmtDate(r.paidDate)],['Method',r.method]]:[])])+htmlTable(['Component','#UGX'],parts.map(([k,v])=>[txt(k),money(v)]))+summary('Net pay',r.amount)+breakdown+
       (r.status==='Pending'&&!canReview(r)?note('A separate authorised reviewer must approve this payslip.'):ok(r)&&!canPaySalary(r)?note('Another authorised user must record the payment.'):'');
     const actions=canReview(r)?btn('rejectSalary','Reject','',id,'btn danger')+btn('approveSalary','Approve','Check',id):canPaySalary(r)?btn('paySalary','Record salary payment','Wallet',id):'';
     documentView('Payslip',html,actions);
@@ -1680,7 +2151,7 @@ const Finance = (() => {
     await save(kind,updated,approve?'Request approved.':'Request rejected.');
   }
   function page(route,params={}) {
-    const signature=[mode,user?.id,config().year,config().term].join('/');
+    const signature=[mode,user?.id,user?.role,config().year,config().term].join('/');
     if(s.page!==route||s.session!==signature||params?.studentId) {
       s.page=route;s.session=signature;s.tab=route==='finance'?'invoices':route==='accounts'?'entries':'payroll';
       clearFilters();s.studentId=params?.studentId||'';
@@ -1692,10 +2163,11 @@ const Finance = (() => {
     tab:id=>{s.tab=id;s.pageNo=0;s.status='';s.method='';s.q='';if(['fees','budgets','accounts'].includes(id))s.month='';if(id==='fees')s.studentId='';render()},
     all:()=>{s.studentId='';s.pageNo=0;render()},
     prev:()=>{s.pageNo--;render()},next:()=>{s.pageNo++;render()},
-    cancel:()=>closeModal(),csv:()=>exportReport(false),print:()=>exportReport(true),docPrint:()=>{if(paper) printDoc(paper.title,paper.html)},
+    cancel:()=>closeModal(),csv:()=>exportReport(false),excel:()=>{if(report)exportXlsx(report.title,[report.heads,...report.rows])},print:()=>exportReport(true),docPrint:()=>{if(paper&&paper.owner===user) printDoc(paper.title,paper.html)},
     bill,statement,receipt:id=>receipt(id),review,reverse,invoice,rate,batch,
     pay:id=>collectForm(id),payInvoice:id=>collectForm('',id),adjust:id=>collectForm('',id,true),
-    account,entry,budget,reconcile,prepare,slip:payslip,paySalary,
+    account,entry,budget,reconcile,yearly,prepare,slip:payslip,paySalary,salarySchedule,
+    paperExcel:()=>{if(paper?.owner===user&&paper.data)exportXlsx(paper.title,paper.data)},paperCsv:()=>{if(paper?.owner===user&&paper.data)csv('Angeda-'+paper.title+'.csv',paper.data)},
     approve:id=>decide('bursaries',id,true),reject:id=>decide('bursaries',id,false),
     approveSalary:id=>decide('payroll',id,true),rejectSalary:id=>decide('payroll',id,false)
   };
@@ -1730,7 +2202,7 @@ const Finance = (() => {
     } catch(err) {message.textContent=err.message;message.hidden=false}
     finally {b.disabled=false}
   });
-  return {stats,page,invoice,payment:(id='')=>collectForm(id),statement,receipt,ledger,balanceRows};
+  return {stats,page,invoice,payment:(id='')=>collectForm(id),statement,receipt,ledger,balanceRows,chart,classify};
 })();
 function financePage(page,params){return Finance.page(page,params)}
 // Shared report centre. Build the on-screen page, complete CSV and print view
@@ -1857,7 +2329,7 @@ const reports = (() => {
       }),totals,'Only completed results contribute to the mean.');
     }
     if(key==='teaching'){
-      const list=db.lessons.filter(where);
+      const list=db.lessons.filter(x=>x.type!=='Syllabus topic'&&where(x));
       const rows=group(list,x=>JSON.stringify([x.term,x.year,x.classId,x.subject])).map(([,a])=>{
         const done=count(a,'status','Complete');
         return [periodOf(a[0]),classNameOf(a[0].classId),a[0].subject,a.length,done,asPercent(done,a.length)];
@@ -1885,7 +2357,7 @@ const reports = (() => {
     if(key==='fees'||key==='balances'){
       const list=Finance.balanceRows().filter(where).filter(x=>key==='fees'||x.balance>0);
       const totals=[['Net billed',moneyTotal(list,'net')],['Collected',moneyTotal(list,'paid')],['Outstanding',moneyTotal(list,'balance')]];
-      if(key==='balances')return result(['Student','Class','Invoice','Due','Balance','Status'],list.sort((a,b)=>b.balance-a.balance).map(x=>[student(x.studentId).name,classNameOf(x.classId),x.number,x.due,x.balance,x.status]),totals,'Amounts in UGX for invoices with an outstanding balance.');
+      if(key==='balances')return result(['Student','Class','Invoice','Due','Balance','Status'],list.sort((a,b)=>b.balance-a.balance).map(x=>[student(x.studentId).name,classNameOf(x.classId),x.number,x.nextDue,x.balance,x.status]),totals,'Amounts in UGX for invoices with an outstanding balance.');
       const rows=group(list,x=>JSON.stringify([x.term,x.year,x.classId])).map(([,a])=>[periodOf(a[0]),classNameOf(a[0].classId),a.length,sum(a,'net'),sum(a,'paid'),sum(a,'balance'),asPercent(sum(a,'paid'),sum(a,'net'))]);
       return result(['Term','Class','Invoices','Net billed','Collected','Balance','Collected %'],rows,totals,'Amounts in UGX after approved reversals and adjustments.');
     }
@@ -1971,7 +2443,7 @@ const reports = (() => {
     const invalid=state.from&&state.to&&state.to<state.from;
     sheet={...dataFor(kind),title};
     const {rows,note,stats}=sheet,n=rows.length;
-    const buttons=control('csv','Export CSV','Download','btn',!n)+control('print','Print report','Printer','btn primary',!n);
+    const buttons=control('csv','Export CSV','Download','btn',!n)+control('excel','Excel','Download','btn',!n)+control('print','Print report','Printer','btn primary',!n);
     const tiles=stats.length?'<div class="rp-metrics">'+stats.map(([name,val],i)=>
       `<div class="panel"><span class="muted">${esc(name)}</span><b class="rp-n${i}">${esc(val)}</b></div>`).join('')+'</div>':'';
     const end=Math.max(0,Math.ceil(n/size)-1);
@@ -1995,6 +2467,7 @@ const reports = (() => {
     const button=e.target.closest('[data-report]');
     if(!button||!sheet||route!=='reports'||!available().some(a=>a[1]===state.key))return;
     const code=button.dataset.report;
+    if(code==='excel')return exportXlsx('Angeda-'+state.key+'-'+today(),[sheet.columns,...sheet.rows]);
     if(code==='csv')return csv('Angeda-'+state.key+'-'+today()+'.csv',[sheet.columns,...sheet.rows]);
     if(code==='print'){
       const context=[state.period,state.classId?classNameOf(state.classId):'',state.role,state.subject,state.category,state.status,
@@ -2010,13 +2483,202 @@ const reports = (() => {
   });
   return view;
 })();
+// Leadership reports use the already authorised workspace without downloading additional records.
+function leadership14(){return leadershipView14()}
+const leadershipView14=(()=>{
+  const keys=new WeakMap();
+  const permitted=()=>mode==='cloud'&&user&&!user.isSample&&['director','admin'].includes(user.role)&&
+    ['students','teachers','entries','invoices','payroll','marks'].every(sees);
+  const clean=xs=>(xs||[]).filter(r=>!r._sample);
+  const choices=values=>[...new Set(values.filter(Boolean))].sort((a,b)=>String(a).localeCompare(String(b)));
+  const pick=(key,label,items,selected='')=>'<label>'+esc(label)+'<select name="'+key+'"><option value="">All</option>'+
+    items.map(v=>{const [id,t]=Array.isArray(v)?v:[v,v];return '<option value="'+esc(id)+'"'+(id===selected?' selected':'')+'>'+esc(t)+'</option>'}).join('')+'</select></label>';
+  const trigger=(code,iconName,title,primary=false)=>'<button class="btn'+(primary?' primary':'')+'" type="button" data-lead="'+code+'">'+icon(iconName,16)+esc(title)+'</button>';
+  const n=(x)=>Number.isFinite(+x)?Number(x):0;
+  const total=(xs,key='amount')=>xs.reduce((sum,r)=>sum+n(r[key]),0);
+  const pct=(x,all)=>all?Math.round(x/all*1000)/10+'%':'—';
+  const count=(xs,key,val)=>xs.reduce((t,r)=>t+Number(r[key]===val),0);
+  const presence=xs=>pct(count(xs,'status','Present')+count(xs,'status','Late'),xs.length);
+  const mean=xs=>xs.length?Math.round(total(xs,'score')/xs.length*10)/10+'%':'—';
+  const summarise=(xs,key,row)=>{
+    const groups=new Map();
+    for(const x of xs){const k=key(x);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(x)}
+    return [...groups.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([k,v])=>row(v,k));
+  };
+  const hcell=(x,paper)=>{
+    const str=String(x??''), value=/^[0-9]+(\.[0-9]+)?%$/.test(str)?parseFloat(str):NaN;
+    return !paper&&value>=0&&value<=100?'<span class="leadRate"><progress max="100" value="'+value+'" aria-hidden="true"></progress>'+esc(str)+'</span>':esc(typeof x==='number'?num(x):x);
+  };
+  function results(f){
+    const raw=Object.fromEntries(Object.entries(db).map(([k,v])=>[k,clean(v)]));
+    const classNames=new Map(raw.classes.map(c=>[c.id,c.name]));
+    const byPupil=new Map(raw.students.map(r=>[r.id,r]));
+    const classLabel=id=>classNames.get(id)||'Unassigned';
+    const sectionLabel=f.classId?classLabel(f.classId):'All classes';
+    const start=f.from||'',end=f.to||'';
+    const period=r=>(!f.term||f.term===r.term)&&(!f.year||f.year===String(r.year));
+    const dateOK=d=>(!start||d&&d>=start)&&(!end||d&&d<=end);
+    const dated=r=>dateOK(r.date)&&(!f.year||String(r.date||'').slice(0,4)===f.year);
+    const cohort=(p,classId)=>p&&(!f.classId||(classId||p.classId)===f.classId)&&(!f.category||p.category===f.category);
+    const relevant=r=>cohort(byPupil.get(r.studentId),r.classId);
+    const dept=r=>!f.department||r.department===f.department;
+    const named=raw.students.filter(p=>cohort(p));
+    const active=named.filter(p=>p.status==='Active');
+    const admit=named.filter(dated);
+    const exits=raw.conduct.filter(r=>r.type==='Withdrawal'&&relevant(r)&&dated(r));
+    const registeredOut=count(named,'status','Withdrawn');
+    const grouped=list=>{
+      const map=new Map();for(const r of list){const k=r.classId||'';if(!map.has(k))map.set(k,[]);map.get(k).push(r)}return map;
+    };
+    const activeBy=grouped(active),admittedBy=grouped(admit),outBy=grouped(named.filter(x=>x.status==='Withdrawn'));
+    const ids=[...new Set([...raw.classes.map(c=>c.id),...activeBy.keys(),...admittedBy.keys(),...outBy.keys()])].filter(id=>!f.classId||id===f.classId);
+    const classRows=ids.map(id=>{
+      const a=activeBy.get(id)||[];
+      return [classLabel(id),a.length,count(a,'category','Day'),count(a,'category','Boarding'),admittedBy.get(id)?.length||0,outBy.get(id)?.length||0]
+    });
+    classRows.push(['Total',active.length,count(active,'category','Day'),count(active,'category','Boarding'),admit.length,registeredOut]);
+    const attend=raw.attendance.filter(r=>dateOK(r.date)&&period(r)&&relevant(r));
+    const rolls=raw.rollcall.filter(r=>dateOK(r.date)&&period(r)&&relevant(r));
+    const attendanceRow=(label,xs)=>[label,xs.length,count(xs,'status','Present'),count(xs,'status','Late'),count(xs,'status','Absent'),count(xs,'status','Excused'),presence(xs)];
+    const fees=Finance.balanceRows(raw).filter(r=>period(r)&&dateOK(r.date)&&relevant(r));
+    const feeGroups=x=>[total(x,'net'),total(x,'paid'),total(x,'balance'),total(x,'late'),pct(total(x,'paid'),total(x,'net'))];
+    const feeRows=summarise(fees,r=>r.classId||'',(xs,key)=>[classLabel(key),...feeGroups(xs)]);
+    feeRows.push(['Total',...feeGroups(fees)]);
+    const marks=raw.marks.filter(r=>period(r)&&relevant(r)&&(!f.subject||r.subject===f.subject))
+      .map(r=>({year:r.year,term:r.term,subject:r.subject,classId:r.classId,score:study.score(r)}));
+    const done=marks.filter(r=>Number.isFinite(r.score));
+    const trend=summarise(marks,r=>r.year+' · '+r.term,(xs,k)=>{
+      const graded=xs.filter(x=>Number.isFinite(x.score));return [k,xs.length,graded.length,xs.length-graded.length,mean(graded)];
+    });
+    const subjectRows=summarise(marks,r=>JSON.stringify([r.year,r.term,classLabel(r.classId),r.subject,r.classId]),xs=>{
+      const [r]=xs,graded=xs.filter(x=>Number.isFinite(x.score));
+      return [r.year+' · '+r.term,classLabel(r.classId),r.subject,graded.length,mean(graded)];
+    });
+    const ledger=Finance.ledger(raw),activity=ledger.filter(r=>period(r)&&dateOK(r.date)&&dept(r));
+    const accounts=Finance.chart().filter(a=>!a._sample),types=new Map(accounts.map(a=>[a.code,a.type]));
+    const movement=(r,type)=>n(r.amount)*(Number(types.get(r.debit)===type)-Number(types.get(r.credit)===type));
+    const net=(xs,type)=>xs.reduce((acc,r)=>acc+movement(r,type),0);
+    const spend=net(activity,'Expense'), income=-net(activity,'Income');
+    const budget=raw.budgets.filter(r=>period(r)&&dept(r));
+    const centres=choices([...activity.map(e=>e.department),...budget.map(e=>e.department)]);
+    const budgetRows=centres.map(k=>{
+      const approved=total(budget.filter(r=>r.department===k));
+      const charged=net(activity.filter(r=>r.department===k),'Expense');
+      return [k,approved,charged,approved-charged,pct(charged,approved)];
+    });
+    const through=[today(),end,f.year?f.year+'-12-31':''].filter(Boolean).sort()[0];
+    const cash=accounts.filter(a=>a.cash).map(a=>{
+      const receipts=total(activity.filter(r=>r.debit===a.code)),out=total(activity.filter(r=>r.credit===a.code));
+      const balance=ledger.reduce((sum,r)=>r.date<=through?sum+n(r.amount)*(Number(r.debit===a.code)-Number(r.credit===a.code)):sum,0);
+      return [a.name,receipts,out,receipts-out,balance];
+    });
+    const staff=raw.teachers.filter(dept);
+    const staffIds=new Set(staff.map(r=>r.id));
+    const staffDays=raw.staffattendance.filter(r=>staffIds.has(r.teacherId)&&period(r)&&dateOK(r.date));
+    const staffLeave=raw.stafflogs.filter(r=>r.type==='Leave'&&staffIds.has(r.teacherId)&&['Approved','Complete'].includes(r.status)&&
+      (!start||(r.end||r.date)>=start)&&(!end||r.date<=end)&&(!f.year||((r.end||r.date)>=f.year+'-01-01'&&r.date<=f.year+'-12-31')));
+    const salaries=raw.payroll.filter(r=>dept(r)&&period(r)&&['Approved','Paid'].includes(r.status));
+    const earned=salaries.filter(r=>dateOK(r.approvedDate)),paid=salaries.filter(r=>r.status==='Paid'&&dateOK(r.paidDate));
+    const beds=raw.boarding.filter(r=>r.status==='In residence'&&relevant(r)).length;
+    const capacity=total(raw.dorms,'capacity');
+    const clinic=raw.medical.filter(r=>dated(r)&&relevant(r));
+    const catering=net(ledger.filter(r=>r.department==='Catering'&&period(r)&&dateOK(r.date)),'Expense');
+    const menus=raw.meals.filter(dated);
+    const intro=[f.year||'All years',f.term||'All terms',sectionLabel,f.category||'All sections',f.department||'All departments',f.subject||'All subjects',start?'From '+fmtDate(start):'',end?'Through '+fmtDate(end):''].filter(Boolean).join(' · ');
+    const blocks=[];
+    const add=(title,head,rows,note='')=>blocks.push({title,head,rows,note});
+    add('Enrolment by class',['Class','Active','Day','Boarding','Admitted','Withdrawn'],classRows,
+      'Headcounts and withdrawals use current pupil status. Admissions follow the date range and year. Dated withdrawal history entries in range · '+exits.length+'.');
+    add('Attendance',['Register','Entries','Present','Late','Absent','Excused','Attended'],[attendanceRow('Pupils',attend),attendanceRow('Boarding roll call',rolls),attendanceRow('Staff',staffDays)],'Late arrivals count as attended. The denominator is the number of register entries.');
+    add('Fees by class',['Class','Net billed','Collected','Outstanding','Overdue','Collection'],feeRows,
+      'Invoices issued in the selected range, with all recorded receipts, approved relief and reversals to date. Overdue excludes future instalments.');
+    add('Academic trend',['Period','Marks','Complete','Incomplete','Mean score'],trend,'Choose all terms to compare results. Only complete marks count towards the mean.');
+    add('Results by subject',['Period','Class','Subject','Complete','Mean score'],subjectRows);
+    add('Income and expenditure',['Income','Expenses','Surplus or deficit'],[[income,spend,income-spend]],'Journal postings include fee and payroll entries. Amounts are in UGX.');
+    add('Budget performance',['Department','Budget','Spent','Remaining','Used'],budgetRows,'Budget covers the selected school terms in full. Spending uses posting dates.');
+    add('Cash and bank',['Account','In','Out','Net movement','Closing balance'],cash,'Movements use the filters. Closing balances include all departments and postings through '+fmtDate(through)+'.');
+    add('Staff and payroll',['Measure','Total'],[
+      ['Active or on leave',staff.filter(x=>['Active','On leave'].includes(x.status)).length],['Staff currently on leave',count(staff,'status','On leave')],
+      ['Approved leave records in range',staffLeave.length],['Gross payroll approved',total(earned,'basic')+total(earned,'allowance')],['Net wages paid',total(paid)]
+    ],'Staff counts use current employment. Approved payroll and net payments follow approval and payment dates respectively.');
+    add('Boarding and welfare',['Measure','Total'],[
+      ['Beds allocated to selected pupils',beds],['School bed capacity',capacity],['Share of school capacity',pct(beds,capacity)],
+      ['Boarding incidents in range',raw.boarding.filter(r=>r.status==='Incident'&&relevant(r)&&dated(r)).length],
+      ['Clinic records in range',clinic.length],['Injury records',count(clinic,'type','Injury')],['Referrals',count(clinic,'type','Referral')],
+      ['School menu costs',total(menus)],['Catering expenditure in ledger',catering]
+    ],'Occupancy is current. Menu costs and catering postings cover the school and are shown separately to avoid double counting.');
+    const cards=[['Active pupils',num(active.length),'Current register'],['Attendance',presence(attend),num(attend.length)+' entries'],
+      ['Net fees collected',money(total(fees,'paid')),'Against selected invoices'],['Mean score',mean(done),num(done.length)+' complete marks']];
+    return {intro,blocks,cards};
+  }
+  const scopeNote='School records only. Class and section apply to pupils. Department applies to staff and accounts. Subject applies to marks. Terms apply to term records and date limits apply to dated activity.';
+  function body(data,paper=false){
+    const head=paper?'':'<div class="leadCards">'+data.cards.map(([title,value,desc])=>'<article class="panel"><span>'+esc(title)+'</span><strong>'+esc(value)+'</strong><small>'+esc(desc)+'</small></article>').join('')+'</div>';
+    return head+'<p class="leadIntro">'+esc(data.intro)+'</p>'+(paper?'<p>'+scopeNote+'</p>':'')+data.blocks.map(({title,head,rows,note})=>
+      '<section class="leadSection'+(paper?'':' panel')+'"><h2>'+esc(title)+'</h2>'+
+      (rows.length?'<div class="tablewrap"><table><thead><tr>'+head.map(h=>'<th scope="col">'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+
+      rows.map(r=>'<tr>'+r.map(cell=>'<td>'+hcell(cell,paper)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>':'<p>No records match these filters.</p>')+
+      (note?'<p>'+esc(note)+'</p>':'')+'</section>').join('');
+  }
+  function downloadRows(data){
+    const rows=[['Report','Measure','Column','Value','Filters','Notes']];
+    for(const b of data.blocks){
+      if(!b.rows.length)rows.push([b.title,'No matching entries','','',data.intro,b.note]);
+      for(const r of b.rows){
+        const offset=b.title==='Results by subject'?3:b.title==='Income and expenditure'?0:1;
+        const key=offset?r.slice(0,offset).join(' · '):'Total';
+        for(let i=offset;i<r.length;i++)rows.push([b.title,key,b.head[i],r[i],data.intro,b.note]);
+      }
+    }
+    return rows;
+  }
+  function go(form,op){
+    if(!form?.isConnected||route!=='leadership'||!permitted()||keys.get(user)!==form.dataset.session||enforceIdle())return;
+    if(op==='clear')form.reset();
+    if(!form.reportValidity())return;
+    const f=Object.fromEntries(new FormData(form));
+    if(f.from&&f.to&&f.from>f.to)return toast('The start date must come before the end date.');
+    const data=results(f);
+    $('#leadershipResults').innerHTML=body(data);
+    if(op==='print')printDoc('Executive Director’s report','<div class="leadPrint">'+body(data,true)+'</div>');
+    if(op==='xlsx')exportXlsx('Angeda-Director-'+today()+'.xlsx',downloadRows(data));
+    if(op==='csv')csv('Angeda-Director-'+today()+'.csv',downloadRows(data));
+  }
+  document.addEventListener('submit',e=>{
+    if(e.target?.id!=='leadershipFilters')return;
+    e.preventDefault();go(e.target,'apply');
+  });
+  document.addEventListener('click',e=>{
+    const b=e.target.closest('[data-lead]');if(!b)return;
+    e.preventDefault();go(b.closest('form'),b.dataset.lead);
+  });
+  return function(){
+    if(!permitted())return '<p class="panel pad">Leadership access is required.</p>';
+    const nonce=uid();keys.set(user,nonce);
+    const year=String(config().year);
+    const dates=choices([year,...['marks','attendance','entries','budgets','payroll','invoices','students','meals','medical','staffattendance','conduct','payments','stafflogs','rollcall','boarding'].flatMap(k=>clean(db[k]).map(r=>String(r.year||r.date||'').slice(0,4)).filter(x=>/^\d{4}$/.test(x)))]).reverse();
+    const deps=choices(['Nursery','Primary','Boarding','Transport','Administration','Catering',...['teachers','entries','payroll','budgets'].flatMap(k=>clean(db[k]).map(r=>r.department))]);
+    const subjects=choices(clean(db.marks).map(m=>m.subject));
+    const filters=pick('year','Year',dates,year)+pick('term','Term',['Term 1','Term 2','Term 3'])+
+      pick('classId','Class',clean(db.classes).map(c=>[c.id,c.name]))+pick('category','Section',['Day','Boarding'])+
+      pick('department','Department',deps)+pick('subject','Subject',subjects)+
+      '<label>From<input type="date" name="from"></label><label>Through<input type="date" name="to"></label>';
+    return '<div class="stack leadPage">'+pageHead('Executive Director’s dashboard','Enrolment, learning, finance and welfare · UGX')+
+      '<form class="panel pad stack" id="leadershipFilters" data-session="'+esc(nonce)+'"><div class="leadFields">'+filters+'</div><small>'+scopeNote+'</small>'+
+      '<div class="bar between"><div class="bar"><button type="submit" class="btn primary">'+icon('Check',16)+'Apply filters</button>'+trigger('clear','X','Reset')+
+      '</div><div class="bar">'+trigger('xlsx','Download','Excel')+trigger('csv','Download','CSV')+trigger('print','Printer','Print / PDF')+'</div></div></form>'+
+      '<div id="leadershipResults" aria-live="polite">'+body(results({year}))+'</div></div>';
+  };
+})();
+
 const sections=[
- ['Main menu',['home','Dashboard','LayoutDashboard'],['students','Students','GraduationCap','students'],['teachers','Teachers & staff','UsersRound','teachers'],['classes','Classes','School','classes'],['attendance','Attendance','CalendarCheck','attendance'],['academics','Academics','BookOpen','marks'],['timetable','Timetable','CalendarDays','timetable']],
+ ['Main menu',['home','Dashboard','LayoutDashboard'],['leadership','Director’s overview','ChartNoAxesCombined'],['students','Students','GraduationCap','students'],['teachers','Teachers & staff','UsersRound','teachers'],['classes','Classes','School','classes'],['attendance','Attendance','CalendarCheck','attendance'],['academics','Academics','BookOpen','marks'],['timetable','Timetable','CalendarDays','timetable']],
  ['Management',['finance','Fees & payments','Wallet','invoices'],['accounts','Accounting','Landmark','entries'],['payroll','Payroll','Banknote','payroll'],['campus','School operations','Building2','campus'],['comms','Communications','MessagesSquare','comms'],['reports','Reports','ChartNoAxesCombined','reports']],
  ['System',['settings','Settings','Settings']]
 ];
 const allPages=sections.flatMap(group=>group.slice(1)), campusKinds=['boarding','dorms','medical','meals','routes','transport','assets','stock','library','procurement'], commsKinds=['events','notices','messages'];
 function allowed([page,,,kind]){
+ if(page==='leadership')return isAdmin()&&!user.isSample;
  if(page==='attendance'&&sees('rollcall'))return true; if(family())return (page==='finance'&&sees('invoices'))||['home','comms','settings'].includes(page);
  if(page==='reports')return sees('students')||sees('teachers')||sees('stock');
  return !kind||(kind==='campus'?campusKinds.some(sees):kind==='comms'?commsKinds.some(sees):sees(kind))
@@ -2091,7 +2753,7 @@ function render(){
  const hold=$('nav')?.scrollTop||0;
  $('#app').className='';$('#app').innerHTML=shell();$('nav').scrollTop=hold;
  const p=routeParams;routeParams={};
- $('#view').innerHTML=route==='home'?(family()?portal():dashboard()):['academics','attendance','timetable'].includes(route)?studyPage(route,p):['finance','accounts','payroll'].includes(route)?financePage(route,p):route==='reports'?reports():route==='settings'?settingsPage():recordsPage(route,p);
+ $('#view').innerHTML=route==='home'?(family()?portal():dashboard()):['academics','attendance','timetable'].includes(route)?studyPage(route,p):['finance','accounts','payroll'].includes(route)?financePage(route,p):route==='leadership'?leadership14():route==='reports'?reports():route==='settings'?settingsPage():recordsPage(route,p);
  if(route==='academics'&&user.role==='teacher'&&$('#teacherCard'))study.fetchTeacherCard();
  if(route==='home'&&user.passwordOnly&&isAdmin()){
    $('#view').insertAdjacentHTML('afterbegin','<aside id="mfaReminder" class="panel pad bar between securityReminder"><div><strong>Protect your school account</strong><p class="small muted">Use an authenticator code as well as your password.</p></div>'+action('secure','Set up two-step verification','KeyRound','btn small')+'</aside>');
@@ -2384,27 +3046,27 @@ document.addEventListener('change',e=>{
 });
 // Each register declares a field list, a safe set of visible columns and its filters.
 const forms={
- students:['Students','student','name|Full name*;code|Student ID*;classId|Class*|@classes;gender|Gender*|Female,Male;dob|Date of birth|date;category|Section*|Day,Boarding;date|Admission date*|date;status|Status*|Active,Withdrawn,Transferred,Graduated;guardian|Parent or guardian*;phone|Phone number|tel;email|Guardian email|email;relationship|Relationship;address|Home address;emergency|Emergency contact;previous|Previous school;photo|Photo|photo','name code classId gender category status','classId gender status category'],
- admissions:['Applications','application','name|Applicant name*;date|Application date*|date;classId|Class*|@classes;gender|Gender*|Female,Male;dob|Date of birth|date;category|Section*|Day,Boarding;guardian|Guardian*;phone|Telephone*|tel;previous|Previous school;status|Status*|Pending,Declined;details|Supporting information|memo','name classId guardian phone date status','classId status'],
+ students:['Students','student','name|Full name*;code|Student ID*;classId|Class*|@classes;gender|Gender*|Female,Male;dob|Date of birth|date;category|Section*|Day,Boarding;date|Admission date*|date;status|Status*|Active,Withdrawn,Transferred,Graduated;guardian|Parent or guardian*;phone|Phone number|tel;email|Guardian email|email;relationship|Relationship;address|Home address;emergency|Emergency contact;previous|Previous school;documents|Supporting documents and private file references|memo;verified|Document check|Pending,Verified,Not required;photo|Photo|photo','name code classId gender category status','classId gender status category'],
+ admissions:['Applications','application','name|Applicant name*;date|Application date*|date;classId|Class*|@classes;gender|Gender*|Female,Male;dob|Date of birth|date;category|Section*|Day,Boarding;guardian|Guardian*;phone|Telephone*|tel;previous|Previous school;documents|Supporting documents and private file references|memo;verified|Document check|Pending,Verified,Not required;status|Status*|Pending,Declined;details|Supporting information|memo','name classId guardian phone date status','classId status'],
  parents:['Guardians','guardian','name|Full name*;studentId|Student*|@students;relationship|Relationship*;phone|Phone number*|tel;email|Email|email;address|Address;contact|Preferred contact|Phone,SMS,Email,WhatsApp','name studentId relationship phone contact','relationship'],
  conduct:['Student history','history entry','studentId|Student*|@students;date|Date*|date;type|Entry*|Award,Discipline,Transfer,Withdrawal,Graduation,Other;details|Details*|memo','studentId date type details','type studentId'],
- teachers:['Staff directory','staff member','name|Full name*;code|Staff ID*;role|Job title*|Teacher,Head Teacher,Deputy Head Teacher,Bursar,Nurse,Matron,Driver,Office staff,Storekeeper,Catering,Other;subject|Subject or specialism;phone|Phone number|tel;email|Email|email;date|Appointment date*|date;gender|Gender|Female,Male;contract|Contract|Permanent,Fixed term,Part time,Temporary;status|Employment*|Active,On leave,Inactive;qualifications|Qualifications;emergency|Next of kin and contact;photo|Photo|photo','name code role subject phone status','role status subject'],
+ teachers:['Staff directory','staff member','name|Full name*;code|Staff ID*;role|Job title*|Teacher,Head Teacher,Deputy Head Teacher,Bursar,Nurse,Matron,Driver,Office staff,Storekeeper,Catering,Other;department|Department;entitlement|Annual leave allowance in calendar days|int;subject|Subject or specialism;phone|Phone number|tel;email|Email|email;date|Appointment date*|date;gender|Gender|Female,Male;contract|Contract|Permanent,Fixed term,Part time,Temporary;status|Employment*|Active,On leave,Inactive;qualifications|Qualifications;emergency|Next of kin and contact;photo|Photo|photo','name code role department subject phone status','role status subject department'],
  stafflogs:['Staff records','staff record','teacherId|Staff member*|@teachers;date|Start date*|date;end|End date|date;type|Record type*|Leave,Contract,Appraisal,Discipline,Training;status|Status*|Pending,Approved,Declined,Complete;details|Details*|memo','teacherId type date end status','type status'],
  classes:['Classes','class','name|Class name*;teacherId|Class teacher|@teachers;capacity|Number of places*|int;subjects|Subjects separated by commas*|memo','name teacherId students capacity subjects','teacherId'],
  events:['Events','event','title|Event name*;date|Event date*|date;time|Start time|time;location|Venue;type|Event type|Meeting,Sports,Academic,Club,Other;audience|Audience*|Everyone,Staff,Teachers,Parents,Students,Families;classId|Class|@classes;details|Notes|memo','title date time location audience classId type','type audience classId'],
  notices:['Noticeboard','notice','title|Subject*;date|Date*|date;audience|Audience*|Everyone,Staff,Families;details|Announcement*|memo','title audience date details','audience'],
  messages:['Family inbox','message','studentId|Student*|@students;details|Message*|memo','studentId from date details','studentId'],
  dorms:['Dormitories','dormitory','name|Dormitory name*;capacity|Number of beds*|int;supervisor|Supervisor','name capacity occupied available supervisor',''],
- boarding:['Boarding','boarding record','studentId|Boarding student*|@students;dormId|Dormitory*|@dorms;bed|Bed number*;date|Date*|date;status|Status*|In residence,Leave out,Checked out,Visitor,Incident;details|Departure, visitor or incident notes|memo','studentId dormId bed date status','dormId status'],
- medical:['Clinic','clinic record','studentId|Student*|@students;date|Date*|date;type|Type*|Consultation,Medical alert,Allergy,Injury,Referral;details|Clinical notes*|memo;treatment|Treatment and follow-up|memo','studentId date type','type'],
- meals:['Meals','meal','date|Date*|date;type|Meal*|Breakfast,Break,Lunch,Supper;name|Menu*;quantity|Servings*|int;amount|Total cost in UGX|int;details|Consumption and waste|memo','date type name quantity amount','type'],
- routes:['Routes','route','name|Route name*;vehicle|Vehicle*;driver|Driver*;capacity|Seats*|int;date|Next service|date;details|Inspection and service details|memo','name vehicle driver capacity occupied date',''],
- transport:['Transport','allocation','studentId|Student*|@students;routeId|Route*|@routes;date|From*|date;location|Pick-up point*;amount|Agreed charge in UGX|int;status|Status*|Active,Ended','studentId routeId location date amount status','routeId status'],
- stock:['Stores','stock item','name|Item*;unit|Unit*;quantity|On hand*|int;minimum|Reorder level*|int;amount|Unit cost in UGX|int;details|Movement notes|memo','name quantity unit minimum amount reorder',''],
- assets:['Assets','asset','name|Asset*;code|Asset number*;quantity|Quantity*|int;date|Acquired*|date;location|Location*;amount|Total cost in UGX|int;condition|Condition*|Good,Fair,Repair,Disposed;custodian|Custodian;details|Transfers, servicing or disposal|memo','name code location quantity amount condition','condition location'],
+ boarding:['Boarding','boarding record','studentId|Boarding student*|@students;dormId|Dormitory*|@dorms;room|Room*;bed|Bed number in dormitory*;date|Date*|date;status|Status*|In residence,Leave out,Returned,Checked out,Visitor,Incident;leaveType|Leave type|Weekend,Holiday,Other;authority|Leave authorisation reference;releaseTo|Released to;expected|Expected return|date;returned|Actual return|date;details|Departure, visitor or incident notes|memo','studentId dormId room bed date status','dormId status'],
+ medical:['Clinic','clinic record','studentId|Student*|@students;date|Date*|date;type|Type*|Consultation,Medical alert,Allergy,Injury,Referral;details|Clinical notes*|memo;treatment|Treatment and follow-up|memo;guardianAction|Guardian contact|Pending,Contacted,Not required;guardianDate|Contact date|date;guardianChannel|Contact method|Phone,Family inbox,In person;guardianRef|Verified guardian or contact reference','studentId date type','type'],
+ meals:['Meals','meal','date|Date*|date;type|Meal*|Breakfast,Break,Lunch,Supper;name|Menu*;audiencePlan|Meals for*|Automatic,All pupils,Boarders,Day pupils;extra|Additional servings|int;quantity|Servings*|int;amount|Total cost in UGX|int;used|Consumed servings|int;discarded|Wasted servings|int;details|Consumption and waste|memo','date type name quantity amount','type'],
+ routes:['Routes','route','name|Route name*;vehicle|Vehicle*;driver|Driver*;capacity|Seats*|int;plate|Registration number;licence|Driver permit reference;insurance|Insurance reference;insuranceDue|Insurance expiry|date;inspection|Next inspection|date;maintenance|Next maintenance|date;date|Next service|date;details|Inspection and service details|memo','name vehicle driver capacity occupied date',''],
+ transport:['Transport','allocation','studentId|Student*|@students;routeId|Route*|@routes;date|From*|date;until|End date|date;feeItem|Matching invoice item (default Transport);location|Pick-up point*;amount|Agreed charge in UGX|int;status|Status*|Active,Ended','studentId routeId location date amount status','routeId status'],
+ stock:['Stores','stock item','name|Item*;group|Category|Supplies,Food,Other;unit|Unit*;quantity|On hand*|int;minimum|Reorder level*|int;amount|Unit cost in UGX|int;details|Movement notes|memo','name group quantity unit minimum amount reorder','group'],
+ assets:['Assets','asset','name|Asset*;code|Asset number*;quantity|Quantity*|int;date|Acquired*|date;location|Location*;amount|Total cost in UGX|int;condition|Condition*|Good,Fair,Repair;custodian|Custodian;details|Transfers, servicing or disposal|memo','name code location quantity amount condition','condition location'],
  library:['Library','library entry','name|Book title*;code|Copy number*;borrower|Borrower;date|Date borrowed|date;due|Return by|date;status|Status*|Available,On loan,Lost,Under repair','name code borrower due status','status'],
- procurement:['Procurement','requisition','name|Item*;date|Date*|date;quantity|Quantity*|int;supplier|Supplier;reference|Quotation or order reference;amount|Estimated total in UGX*|int;status|Status*|Requested,Approved,Ordered,Received,Declined;details|Details|memo','name supplier date quantity amount status','status'],
- settings:['School profile','school profile','name|School name*;motto|Motto;phone|School phone|tel;email|School email|email;location|Location*;year|Academic year*|year;term|Active term*|Term 1,Term 2,Term 3','','']
+ procurement:['Procurement','requisition','name|Item*;date|Date*|date;quantity|Quantity*|int;supplier|Selected supplier*;reference|Selected quotation reference*;amount|Quoted total in UGX*|int;status|Status*|text;details|Comparative quotes and request notes|memo','name supplier date quantity amount status','status'],
+ settings:['School profile','school profile','intake|Online admissions|Open,Paused;name|School name*;motto|Motto;phone|School phone|tel;email|School email|email;location|Location*;year|Academic year*|year;term|Active term*|Term 1,Term 2,Term 3','','']
 };
 const families={students:['students','admissions','parents','conduct'],teachers:['teachers','stafflogs'],classes:['classes'],campus:campusKinds,comms:commsKinds};
 const labelOf=(k,f)=>fieldList(k).find(x=>x[0]===f)?.[1]||({students:'Students',occupied:'Occupied',available:'Available',reorder:'Stock level',from:'From',date:'Date'}[f]||f);
@@ -2429,7 +3091,7 @@ const statusTag=v=>badge(v,['Active','In residence','Admitted','Good','Approved'
 function options(list,val){return list.map(entry=>{let [k,l]=Array.isArray(entry)?entry:[entry,entry];return '<option value="'+esc(k)+'" '+(k===val?'selected':'')+'>'+esc(l)+'</option>'}).join('')}
 let listView={};
 function directoryColumns(k){
- return forms[k][3].split(' ').filter(f=>!(k==='teachers'&&f==='phone'&&!fullDirectory())&&!(k==='classes'&&f==='teacherId'&&!sees('teachers')))
+ return forms[k][3].split(' ').filter(f=>!(k==='teachers'&&['phone','department'].includes(f)&&!fullDirectory())&&!(k==='classes'&&f==='teacherId'&&!sees('teachers')))
 }
 function filtered(k){
  const {q='',filters={}}=listView,fields=directoryColumns(k);
@@ -2441,18 +3103,307 @@ function filtered(k){
  if(['classes','teachers','dorms','routes'].includes(k))return rows.sort((a,b)=>(a.name||'').localeCompare(b.name,'en',{numeric:true}));
  return rows.reverse().sort((a,b)=>String(b.date||'').localeCompare(a.date||''))
 }
+
+function campusCanAdd(k){
+ return can(k)&&(k!=='procurement'||['admin','head','deputy','storekeeper'].includes(user.role))
+}
+function campusCanEdit(k,r){
+ return !!r&&can(k)&&!['messages','procurement'].includes(k)&&!(k==='admissions'&&r.status==='Admitted')&&
+  !(k==='assets'&&r.condition==='Disposed')&&!(k==='boarding'&&r.status==='Returned')
+}
+function campusCanDelete(k,r){
+ return campusCanEdit(k,r)&&k!=='medical'&&!(k==='boarding'&&r.status==='Leave out')&&
+  !(['stock','assets'].includes(k)&&r.campusLog)
+}
+const CampusOps=(()=>{
+ const titles={teachers:'Leave balances',boarding:'Welfare report',stock:'Stock valuation',assets:'Asset history',meals:'Catering costs',routes:'Fleet schedule',transport:'Transport income',procurement:'Purchase register',medical:'Guardian follow-up'};
+ const hints={
+ teachers:'Record each staff member’s annual entitlement. Balances count calendar days of approved or completed leave.',
+ boarding:'Keep the bed allocation active. Add a separate leave record, then edit that record on return.',
+ stock:'Set the starting balance once. Open an item to post a purchase, issue, return or waste.',
+ assets:'Open an asset to record verification, transfers, maintenance or disposal.',
+ procurement:'An authorised requester submits a quote. A director reviews it, the requester places the order, a different officer confirms receipt and a bursar records payment.',
+ medical:'Verify guardians before contacting them. Keep all clinical details in the clinic record.',
+ meals:'Choose the date and meal before calculating servings. Log ingredient purchases and meal issues in Stores.',
+ transport:'Record route charges here. Accounts with finance access can compare Transport invoices with receipts.'
+ };
+ const btn=(op,label,key='',primary=false)=>action('campus-op:'+op+':'+key,label,'',primary?'btn primary':'btn');
+ const scoped=(k)=>db[k].filter(x=>!sampleRow(x));
+ const group=(rows,pred)=>rows.reduce((s,r)=>s+(Number(pred(r))||0),0);
+ const person=(r)=>byId('students',r.studentId)?.name||'—';
+ const years=()=>[...new Set([today().slice(0,4),String(config().year),...scoped('stafflogs').flatMap(s=>[s.date,s.end].filter(Boolean).map(t=>t.slice(0,4)))])].filter(v=>/^\d{4}$/.test(v)).sort().reverse();
+ function panel(k){
+   if(!titles[k]||k==='teachers'&&!sees('stafflogs')||family())return '';
+   const year=k==='teachers'?'<label>Leave year<select id="leaveYear">'+options(years(),today().slice(0,4))+'</select></label>':'';
+   return '<div class="panel pad stack"><div class="bar between"><strong>'+esc(forms[k][0])+'</strong><div class="bar">'+year+btn('report',titles[k],k)+(k==='stock'?btn('report','Movement report','moves'):'')+'</div></div>'+
+    '<p class="small muted">'+esc(hints[k]||'Check vehicle, inspection and maintenance deadlines.')+' Reports use school records only.</p></div>'
+ }
+ const steps={Approved:['approval','Approve','Approval reference'],Declined:['approval','Decline','Reason for decline'],Ordered:['order','Place order','Purchase order number'],Received:['receipt','Confirm receipt','Goods received note number'],Paid:['payment','Record payment','Posted payment reference']};
+ function decisions(r){
+   if(!r.requestedBy||!can('procurement'))return [];
+   const id=user.id,role=user.role;
+   if(r.status==='Requested'&&role==='director'&&id!==r.requestedBy)return ['Approved','Declined'];
+   if(r.status==='Approved'&&id===r.requestedBy&&campusCanAdd('procurement'))return ['Ordered'];
+   if(r.status==='Ordered'&&['storekeeper','head','deputy'].includes(role)&&![r.requestedBy,r.approvalBy].includes(id))return ['Received'];
+   if(r.status==='Received'&&role==='bursar'&&![r.requestedBy,r.approvalBy,r.receiptBy].includes(id))return ['Paid'];
+   return []
+ }
+ function controls(k,r,vals){
+   if(k==='procurement'){
+     if(!r.requestedBy)vals.push(['Archive','Historical entry · create a new request for further processing']);
+     else for(const [step,label] of [['requested','Requested by'],['approval','Decision'],['order','Purchase order'],['receipt','Goods received'],['payment','Payment']]){
+       if(r[step+'Name'])vals.push([label,[r[step+'Date'],r[step+'Name'],r[step+'Ref']].filter(Boolean).join(' · ')])
+     }
+     return decisions(r).map(d=>btn(d,steps[d][1],r.id,d!=='Declined')).join('')
+   }
+   if(k==='medical'&&can('messages')&&byId('students',r.studentId))return btn('contact','Prepare family message',r.id);
+   if(!['stock','assets'].includes(k))return '';
+   const list=r.campusLog||[],last=list[list.length-1];
+   if(last)vals.push(['Last activity',last.date+' · '+last.type+' · '+last.note]);
+   return (campusCanEdit(k,r)?btn(k,k==='stock'?'Post movement':'Record asset event',r.id,true):'')+
+      (last?btn('log'+k,'View history',r.id):'')
+ }
+ function mealCount(date,type,plan,extra){
+   if(!date||!Number.isFinite(+asDate(date)))return null;
+   const pupils=scoped('students').filter(r=>r.status==='Active'&&(!r.date||r.date<=date));
+   const away=new Set(scoped('boarding').filter(r=>['Leave out','Returned'].includes(r.status)&&r.date<=date&&(!r.returned||r.returned>date)).map(r=>r.studentId));
+   const day=user.role==='matron'?user.mealDayCount:pupils.filter(r=>r.category==='Day').length;
+   const board=pupils.filter(r=>r.category==='Boarding'&&!away.has(r.id)).length;
+   const weekend=[0,6].includes(asDate(date).getUTCDay());
+   const useDays=plan==='Automatic'?(!weekend&&['Break','Lunch'].includes(type)):plan!=='Boarders';
+   const useBoard=plan!=='Day pupils';
+   if(useDays&&!Number.isInteger(day))return null;
+   const d=useDays?day:0,b=useBoard?board:0;
+   return {d,b,weekend,count:d+b+extra}
+ }
+ function connect(k,r,form){
+   if(!form?.elements)return;
+   const field=f=>form.elements.namedItem(f);
+   const lock=f=>{if(field(f))field(f).readOnly=true};
+   if(k==='procurement'){field('status').value='Requested';lock('status');field('amount').min=1;field('quantity').min=1;field('date').max=today()}
+   if(k==='stock'&&r.id){lock('quantity');lock('unit')}
+   if(k==='assets'&&r.id){lock('code');lock('location');lock('custodian')}
+   if(k==='boarding'){
+     const target=field('status');
+     const sync=()=>{
+       const leaving=['Leave out','Returned'].includes(target.value);
+       for(const name of ['authority','releaseTo','leaveType','expected','returned']){
+         const visible=leaving&&(name!=='returned'||target.value==='Returned');
+         field(name).closest('label').hidden=!visible;
+         field(name).required=visible
+       }
+     };
+     target.addEventListener('change',sync);sync()
+   }
+   if(k!=='meals')return;
+   field('quantity').closest('label').insertAdjacentHTML('afterend','<div class="full panel pad stack"><span id="mealEstimate" aria-live="polite"></span><div><button class="btn" type="button" id="applyServings">Use calculated servings</button></div><small class="muted">Automatic uses boarders for weekends, breakfast and supper. School-day break and lunch add day pupils. The count excludes boarders on recorded leave. Adjust for other absences before saving.</small></div>');
+   const preview=()=>{
+     const result=mealCount(field('date').value,field('type').value,field('audiencePlan').value,Number(field('extra').value||0));
+     $('#mealEstimate').textContent=result?(result.weekend?'Weekend':'Weekday')+' · '+result.b+' boarding + '+result.d+' day + '+Number(field('extra').value||0)+' extra = '+result.count+' servings':'Refresh to load the pupil counts or enter servings manually.';
+     $('#applyServings').disabled=!result;
+     $('#applyServings').onclick=()=>{if(result)field('quantity').value=result.count}
+   };
+   form.addEventListener('input',preview);form.addEventListener('change',preview);preview()
+ }
+ function validate(k,r,old){
+   if(k==='meals'&&Number(r.used)+Number(r.discarded)>r.quantity)throw Error('Consumed and wasted servings exceed the planned quantity.');
+   if(k==='medical'&&r.guardianAction==='Contacted'&&(!r.guardianDate||!r.guardianChannel||!r.guardianRef||r.guardianDate>today()||r.guardianDate<r.date))throw Error('Record the contact date, method and verified guardian.');
+   if(k==='boarding'&&old&&r.status==='Leave out')throw Error('Add leave separately. Edit open leave only to record the return.');
+   if(k==='boarding'&&r.status==='Returned'&&old?.status!=='Leave out')throw Error('Edit the original leave record to mark the return.');
+   if(k==='stafflogs'&&r.type==='Leave'&&['Approved','Complete'].includes(r.status)&&!r.end)throw Error('Record the last day of leave.');
+   if(k==='stock'&&r.amount==='')r.amount=0;
+   if(k==='transport'&&r.until&&r.until<r.date)throw Error('The transport end date is earlier than the start.');
+ }
+ function transaction(title,html,button,fn){
+   const who=user;
+   modal(title,'<form id="campusTransaction" class="stack">'+html+footer(button)+'</form>');
+   const form=$('#campusTransaction');
+   form.onsubmit=async e=>{
+     e.preventDefault();
+     if(busy||who!==user||!form.isConnected)return;
+     const data=Object.fromEntries(new FormData(form));
+     for(const k of Object.keys(data))data[k]=data[k].trim();
+     try{await fn(data)}catch(error){toast(error.message)}
+   }
+ }
+ function purchase(r,op){
+   if(!r||!decisions(r).includes(op))return;
+   const [,label,ref]=steps[op];
+   const note=op==='Paid'?'<p class="explain">Record a payment already posted in the accounts. This action does not transfer funds or post a second journal.</p>':'';
+   transaction(label,facts([['Purchase',r.name],['Quantity',r.quantity],['Supplier',r.supplier],['Quote',r.reference],['Amount',money(r.amount)]])+note+
+     '<label>'+ref+'<input name="stepRef" maxlength="160" required></label>',label,v=>{
+       if(!v.stepRef)throw Error('Enter a reference or decision note.');
+       return save('procurement',{...r,status:op,stepRef:v.stepRef},'Purchase updated.')
+     })
+ }
+ function movement(k,r){
+   if(!campusCanEdit(k,r))return;
+   const stock=k==='stock';
+   const kinds=stock?['Purchase','Issue','Return','Waste','Meal issue']:['Verification','Transfer','Maintenance','Disposal'];
+   const fields=stock?'<label>Quantity in '+esc(r.unit)+'<input type="number" min="1" max="999999999" name="qty" required></label><label>Waste within meal issue<input name="waste" type="number" value="0" min="0"></label>':
+    '<label>New location<input name="location" maxlength="160"></label><label>New custodian<input name="custodian" maxlength="160"></label>';
+   transaction(stock?'Post stock movement':'Record asset event',
+    '<p>'+esc(r.name)+' · '+esc(r.quantity)+(stock?' '+esc(r.unit)+' on hand':' · '+esc(r.location))+'</p>'+
+    '<label>Activity<select name="type">'+options(kinds,kinds[0])+'</select></label><div class="formgrid"><label>Date<input type="date" name="date" value="'+today()+'" max="'+today()+'" required></label>'+fields+'</div>'+
+    '<label>Reference and notes<input name="note" required maxlength="240" placeholder="Document number, destination or findings"></label><p class="small muted">Posted activity remains on file.'+(stock?' Record each purchase at the current unit cost. For meals, include the wasted portion in the quantity issued.':' Disposal closes this record.')+'</p>',
+    'Record activity',v=>{
+      if(!v.note)throw Error('Enter a reference.');
+      if(stock){
+        v.qty=Number(v.qty);v.waste=v.type==='Meal issue'?Number(v.waste):0;
+        if(v.waste>v.qty)throw Error('Waste exceeds the quantity issued.')
+      }else if(v.type!=='Transfer'){delete v.location;delete v.custodian}
+      return save(k,{...r,campusPost:v},'Activity recorded.')
+    });
+   const f=$('#campusTransaction').elements;
+   const update=()=>{for(const n of stock?['waste']:['location','custodian']){
+     const el=f.namedItem(n),show=f.namedItem('type').value===(stock?'Meal issue':'Transfer');
+     el.closest('label').hidden=!show;el.required=show
+   }};
+   f.namedItem('type').onchange=update;update()
+ }
+ const deposit=(e,field)=>e[field]!==undefined&&e[field]!==''?Number(e[field]):null;
+ function leaveRows(staff,year){
+   const low=year+'-01-01',high=year+'-12-31';
+   const dates=new Map(staff.map(r=>[r.id,new Set()]));
+   for(const x of scoped('stafflogs')){
+     if(x.type!=='Leave'||!['Approved','Complete'].includes(x.status)||!dates.has(x.teacherId)||!x.date)continue;
+     const start=x.date>low?x.date:low,last=(x.end||x.date)<high?(x.end||x.date):high;
+     for(let dt=+asDate(start),end=+asDate(last),n=0;dt<=end&&n<366;dt+=86400000,n++)dates.get(x.teacherId).add(dt);
+   }
+   return staff.map(r=>{
+     const used=dates.get(r.id).size,allowance=deposit(r,'entitlement');
+     return [r.code,r.name,r.department||'—',allowance??'Unset',used,allowance===null?'Unset':allowance-used]
+   })
+ }
+ function activityRows(rows,stock,from,to){
+   const out=[];
+   for(const r of rows)for(const x of r.campusLog||[]){
+     if(from&&x.date<from||to&&x.date>to)continue;
+     const cols=stock?[r.name+' · '+r.unit,x.type,x.qty,x.type==='Meal issue'?x.qty-x.waste:'',x.type==='Meal issue'?x.waste:x.type==='Waste'?x.qty:'',x.balance,x.unitCost]:
+       [r.code+' · '+r.name,x.type,x.location,x.custodian];
+     out.push([x.date,...cols,x.note,x.actor])
+   }
+   return out.sort((a,b)=>String(b[0]).localeCompare(a[0]))
+ }
+ const incomeAccess=()=>['invoices','payments','bursaries'].every(sees);
+ function incomeRows(allocations,from,to){
+   const term=config(),money=incomeAccess();
+   const out=allocations.map(r=>[person(r),byId('routes',r.routeId)?.name||'—',r.status,r.amount,...(money?[0,0,0]:[])]);
+   if(!money)return out;
+   const index=new Map();
+   scoped('transport').forEach(x=>{
+     if(!index.has(x.studentId))index.set(x.studentId,[]);
+     index.get(x.studentId).push(x)
+   });
+   const items=new Map(allocations.map((r,i)=>[r.id,out[i]]));
+   for(const bill of Finance.balanceRows()){
+     if(sampleRow(bill)||bill.term!==term.term||String(bill.year)!==String(term.year)||from&&bill.date<from||to&&bill.date>to)continue;
+     const norm=s=>String(s||'Transport').trim().toLowerCase();
+     const matches=(index.get(bill.studentId)||[]).filter(x=>x.date<=bill.date&&(!x.until||x.until>=bill.date)&&norm(x.feeItem)===norm(bill.item));
+     if(matches.length===1){
+       const line=items.get(matches[0].id);
+       if(line){line[4]+=bill.net;line[5]+=bill.paid;line[6]+=bill.balance}
+     }else if(matches.some(x=>items.has(x.id))||(!matches.length&&norm(bill.item)==='transport'&&!listView.q&&!Object.values(listView.filters||{}).some(Boolean))){
+       out.push([person(bill),'Check allocation',bill.number,'—',bill.net,bill.paid,bill.balance])
+     }
+   }
+   return out
+ }
+ function report(key,id=''){
+   const k=key==='moves'?'stock':key;
+   if(!titles[k]||!sees(k)||family()||k==='teachers'&&!sees('stafflogs'))return;
+   const selected=id?byId(k,id):null;
+   if(id&&!selected||!id&&listView.tab!==k)return;
+   const owner=user,year=$('#leaveYear')?.value||today().slice(0,4),hasDates=(key!=='transport'||incomeAccess())&&['assets','moves','procurement','meals','boarding','transport','medical'].includes(key);
+   const source=(id?[selected]:filtered(k)).filter(r=>!sampleRow(r));
+   if(id&&!source.length)return toast('Activity reports are available for school items only.');
+   let title=(key==='moves'?'Stock movements':titles[k])+(key==='teachers'?' · '+year:'')+(id?' · '+selected.name:'');
+   if(key==='transport'&&!incomeAccess())title='Route charges';
+   const dateLabel=key==='transport'?'Invoice dates':key==='boarding'?'Entry dates':'Dates';
+   const filters=hasDates?'<div class="bar"><label>'+dateLabel+' from<input id="opsFrom" type="date"></label><label>Through<input id="opsTo" type="date"></label></div>':'';
+   modal(title,'<div class="stack">'+filters+'<div id="opsOutput"></div><div class="actions">'+
+     action('close','Close')+'<button type="button" id="opsExport" class="btn">Export</button><button type="button" id="opsPrint" class="btn primary">Print</button></div></div>',true);
+   const show=()=>{
+     const from=$('#opsFrom')?.value||'',to=$('#opsTo')?.value||'';
+     const output=$('#opsOutput'),exp=$('#opsExport'),print=$('#opsPrint');
+     exp.disabled=print.disabled=true;
+     if(from&&to&&from>to){output.textContent='Choose an end date on or after the start.';return}
+     const rows=!hasDates||['moves','assets','transport'].includes(key)?source:source.filter(r=>(!from||r.date>=from)&&(!to||r.date<=to));
+     let labels,values,notes='';
+     const join=(...parts)=>parts.filter(Boolean).join(' · ');
+     if(key==='teachers'){
+       labels=['Staff ID','Employee','Department','Allowed','Used','Balance'];values=leaveRows(rows,year);
+       notes='Calendar days, including approved future leave. Based on the current annual entitlement for each staff member.'
+     }else if(key==='boarding'){
+       labels=['Date','Pupil','Dorm / room / bed','Record','Authority or notes','Expected','Returned'];
+       values=rows.map(r=>[r.date,person(r),join(byId('dorms',r.dormId)?.name,r.room,r.bed),r.status,r.authority||r.details,r.expected,r.returned]);
+       notes='Incidents '+rows.filter(r=>r.status==='Incident').length+' · Visitors '+rows.filter(r=>r.status==='Visitor').length+' · Overdue returns '+rows.filter(r=>r.status==='Leave out'&&r.expected&&r.expected<today()).length
+     }else if(key==='procurement'){
+       labels=['Date','Item','Supplier','Quote','UGX','Stage','Order','Receipt','Payment'];
+       values=rows.map(r=>[r.date,r.name,r.supplier,r.reference,r.amount,r.status,r.orderRef,r.receiptRef,r.paymentRef]);
+       notes='Paid '+money(group(rows,r=>r.status==='Paid'?r.amount:0))+' · Awaiting approval '+rows.filter(r=>r.status==='Requested').length
+     }else if(key==='medical'){
+       labels=['Date','Pupil','Guardian contact','Method','Contacted on'];values=rows.map(r=>[r.date,person(r),r.guardianAction||'Review',r.guardianChannel,r.guardianDate]);
+       notes='For authorised clinic staff only. Follow up with the verified guardian before marking contact complete.'
+     }else if(key==='meals'){
+       labels=['Date','Meal','Menu','Servings','Eaten','Waste','Cost UGX','UGX / serving'];
+       values=rows.map(r=>[r.date,r.type,r.name,r.quantity,r.used,r.discarded,r.amount,r.quantity&&r.amount!==''?Math.round(r.amount/r.quantity):'—']);
+       notes='Servings '+num(group(rows,r=>r.quantity))+' · Wasted '+num(group(rows,r=>r.discarded))+' · Recorded cost '+money(group(rows,r=>r.amount))+'. Enter costs once in Accounts for financial reporting.'
+     }else if(key==='routes'){
+       labels=['Route','Vehicle','Driver','Insurance due','Inspection','Service','Maintenance'];
+       values=rows.map(r=>[r.name,join(r.plate,r.vehicle),r.driver,r.insuranceDue,r.inspection,r.date,r.maintenance]);
+       notes='Due today or overdue on '+rows.filter(r=>[r.insuranceDue,r.inspection,r.date,r.maintenance].some(x=>x&&x<=today())).length+' routes. Review missing dates.'
+     }else if(key==='transport'){
+       const finance=incomeAccess();labels=['Pupil','Route','Status','Agreed UGX',...(finance?['Billed','Paid','Due']:[])];
+       values=incomeRows(rows,from,to);
+       notes=finance?config().term+' · '+config().year+' · Net collected '+money(group(values,r=>r[5]))+'. Matches invoice item, pupil and date. Review ambiguous allocations separately.':'These charges do not confirm payment. Finance access is needed to view collections.'
+     }else if(key==='stock'){
+       labels=['Item','Group','Unit','On hand','Unit UGX','Value UGX','Reorder'];
+       values=rows.map(r=>[r.name,r.group,r.unit,r.quantity,r.amount,Math.round(r.quantity*(r.amount||0)),valueOf('stock',r,'reorder')]);
+       notes='Stock at current unit cost '+money(group(values,v=>v[5]))+'. Review any missing unit costs.'
+     }else if(key==='moves'||key==='assets'){
+       labels=key==='moves'?['Date','Item','Activity','Qty','Used','Waste','Balance','Unit UGX','Reference','Officer']:['Date','Asset','Activity','Location','Custodian','Reference','Officer'];
+       values=activityRows(rows,key==='moves',from,to);
+       notes=key==='moves'?'Used and waste show the split of each meal issue. Waste entered separately is also deducted.':'Edits to basic asset details appear in the activity log.'
+     }else return;
+     const tableRow=(row,tag)=>'<tr>'+row.map(v=>'<'+tag+'>'+esc(v??'')+'</'+tag+'>').join('')+'</tr>';
+     const note=join(notes,from&&'From '+from,to&&'Through '+to,values.length+' rows');
+     const html='<div class="rp-print"><p class="small muted">'+esc(note)+'</p><div class="tablewrap"><table><thead>'+tableRow(labels,'th')+'</thead><tbody>'+values.map(r=>tableRow(r,'td')).join('')+'</tbody></table></div></div>';
+     output.innerHTML=html;
+     exp.disabled=print.disabled=!values.length;
+     const allowed=()=>user===owner&&sees(k)&&output.isConnected;
+     exp.onclick=()=>{if(allowed())csv(title,[labels,...values])};
+     print.onclick=()=>{if(allowed())printDoc(title,html)}
+   };
+   if(hasDates)$('#opsFrom').onchange=$('#opsTo').onchange=show;
+   show()
+ }
+ function open(op,id){
+   if(!user||busy)return;
+   if(op==='report')return report(id);
+   if(op==='logstock'||op==='logassets')return report(op==='logstock'?'moves':'assets',id);
+   if(op==='stock'||op==='assets')return movement(op,byId(op,id));
+   if(op==='contact'&&sees('medical')&&can('messages')){
+     const r=byId('medical',id);
+     if(!r||!byId('students',r.studentId))return;
+     return confirmDo('Contact verified family','Check the pupil’s linked guardian accounts before continuing. The draft contains no medical diagnosis or treatment. Review it and choose Send to inbox only when authorised.',()=>editRecord('messages','',{studentId:r.studentId,details:'Please contact the school office privately about your child as soon as possible.'}),'Open draft')
+   }
+   if(Object.prototype.hasOwnProperty.call(steps,op))purchase(byId('procurement',id),op)
+ }
+ return {open,panel,controls,connect,validate}
+})();
 function recordsPage(page,p){
  const tabs=families[page].filter(sees);
  if(listView.page!==page||p.tab||p.filters)listView={page,tab:tabs.includes(p.tab)?p.tab:tabs[0],q:'',filters:p.filters||{},idx:0};
  const {tab:k,filters}=listView;
  const [title,record,,,filterspec]=forms[k];
  const info={students:'Manage enrolment, guardian details and student history.',classes:'Assign teachers, subjects and class sizes.',teachers:'Manage teaching and support staff.',campus:'Manage welfare, transport and school resources.',comms:family()?'School announcements and messages about your children.':'Manage school events, notices and family messages.'};
- const filtersHTML=k==='events'?eventFilters(filters):filterspec.split(' ').filter(f=>f&&(f!=='teacherId'||sees('teachers'))).map(f=>{
+ const filtersHTML=k==='events'?eventFilters(filters):filterspec.split(' ').filter(f=>f&&(f!=='teacherId'||sees('teachers'))&&(f!=='department'||fullDirectory())).map(f=>{
   const choices=refKey[f]?db[refKey[f]].map(r=>[r.id,recordName(r)]):[...new Set(db[k].map(r=>r[f]).filter(Boolean))].sort();
   return '<select class="compact" aria-label="'+esc(labelOf(k,f))+'" data-filter="'+f+'"><option value="">'+esc(({classId:'All classes',teacherId:'All staff',studentId:'All students',status:'All statuses',category:'All sections',gender:'All genders',subject:'All subjects',role:'All roles'})[f]||'All · '+labelOf(k,f))+'</option>'+options(choices,filters[f])+'</select>'
  }).join('');
- const stats=summaryTiles(k);
- return pageHead(pageName(page),info[page],(k==='students'&&can(k)?action('roster','Import','Upload'):'')+action('exportlist','Export','Download')+(can(k)?action('edit:'+k,k==='messages'?'New message':'Add '+record,'Plus','btn primary'):''))+
+ const stats=summaryTiles(k)+CampusOps.panel(k);
+ return pageHead(pageName(page),info[page],(k==='students'&&can(k)?action('roster','Import','Upload'):'')+action('exportlist','CSV','Download')+action('excel14','Excel','Download')+(campusCanAdd(k)?action('edit:'+k,k==='messages'?'New message':'Add '+record,'Plus','btn primary'):''))+
  (tabs.length>1?'<div class="tabs">'+tabs.map(t=>action('tab:'+t,forms[t][0],'',k===t?'active':'')).join('')+'</div>':'')+
  '<div class="stack">'+(k==='notices'&&user.role==='admin'?'<p class="explain">Open a saved notice and select <strong>Send phone alert</strong> to notify people who enabled alerts.</p>':'')+stats+'<div class="panel"><div class="filters bar"><div>'+icon('Search',17)+'<input id="findrow" type="search" aria-label="Search '+esc(title)+'" placeholder="Search '+esc(title.toLowerCase())+'…" value="'+esc(listView.q)+'"></div>'+filtersHTML+tool('tab:'+k,'Reset filters','RotateCcw')+'</div><div id="listbody">'+recordTable()+'</div></div></div>'
 }
@@ -2474,17 +3425,17 @@ function recordTable(){
   const values=fields.map((f,i)=>{const v=valueOf(k,r,f);
    return '<td data-label="'+esc(labelOf(k,f))+'">'+(i===0?'<button class="person" data-act="view:'+esc(target)+'">'+(['students','teachers','admissions','parents'].includes(k)?avatar(r):'')+esc(v)+sampleLabel(r)+'</button>':['status','reorder','condition'].includes(f)?statusTag(v):'<span class="celltext">'+esc(v===''?'—':v)+'</span>')+'</td>'
   });
-  const writable=can(k)&&k!=='messages'&&!(k==='admissions'&&r.status==='Admitted');
-  return '<tr>'+values.join('')+'<td class="rowtools">'+tool('view:'+target,'View details','Eye')+(writable?tool('edit:'+target,'Edit','Pencil')+(k!=='medical'?tool('delete:'+target,'Remove','Trash2'):''):'')+'</td></tr>'
+  const writable=campusCanEdit(k,r);
+  return '<tr>'+values.join('')+'<td class="rowtools">'+tool('view:'+target,'View details','Eye')+(writable?tool('edit:'+target,'Edit','Pencil')+(campusCanDelete(k,r)?tool('delete:'+target,'Remove','Trash2'):''):'')+'</td></tr>'
  }).join('');
  return (data.length?'<div class="tablewrap"><table class="registry"><thead><tr>'+head+'</tr></thead><tbody>'+rows+'</tbody></table></div>':'<div class="empty">No matching records.</div>')+
  '<div class="pagination"><span>'+num(data.length?start+1:0)+'–'+num(Math.min(start+pageSize,data.length))+' of '+num(data.length)+'</span><div class="bar">'+action('page:-1','','ChevronLeft','iconbtn','aria-label="Previous page" '+(!start?'disabled':''))+'<strong>'+(listView.idx+1)+' / '+n+'</strong>'+action('page:1','','ChevronRight','iconbtn','aria-label="Next page" '+(listView.idx>=n-1?'disabled':''))+'</div></div>'
 }
 function updateRows(keep=false){if(!keep)listView.idx=0;$('#listbody').innerHTML=recordTable()}
-function exportList(){
+function exportList(excel=false){
  const k=listView.tab,fields=directoryColumns(k),rows=filtered(k);
  const mark=canManageSamples()&&rows.some(sampleRow);
- csv(forms[k][0]+'-'+today(),[fields.map(f=>labelOf(k,f)).concat(mark?['Record source']:[]),
+ (excel?exportXlsx:csv)(forms[k][0]+'-'+today(),[fields.map(f=>labelOf(k,f)).concat(mark?['Record source']:[]),
    ...rows.map(r=>fields.map(f=>valueOf(k,r,f)).concat(mark?[sampleRow(r)?'Sample':'School']:[]))])
 }
 
@@ -2535,8 +3486,8 @@ function connectPortrait(k,r){
 }
 // Re-encode only a new upload. Canvas draws the displayed orientation, preserves
 // the aspect ratio and leaves the source file and its identifying metadata behind.
-async function preparePortrait(file){
- const limit=32*1024;
+async function preparePortrait(file,documentScan=false){
+ const limit=documentScan?348000:32*1024;
  if(!file?.size||file.size>8*1024*1024||!['image/jpeg','image/webp','image/png'].includes(file.type))
   throw Error('Choose a JPG, WebP or PNG of 8 MB or less.');
  const invalid='This photo could not be read. Choose a valid JPG, WebP or PNG.';
@@ -2553,7 +3504,7 @@ async function preparePortrait(file){
   if(w*h>24000000||Math.max(w,h)>10000)throw Error('Choose a smaller photo of up to 24 megapixels.');
   const ctx=canvas.getContext('2d',{alpha:false});
   if(!ctx)throw Error('This browser cannot resize photos. Try another browser.');
-  for(const [edge,quality] of [[320,.84],[320,.71],[280,.69],[224,.65],[160,.6]]){
+  for(const [edge,quality] of documentScan?[[1800,.86],[1550,.78],[1350,.73],[1100,.68],[800,.64]]:[[320,.84],[320,.71],[280,.69],[224,.65],[160,.6]]){
    const scale=Math.min(1,edge/Math.max(w,h));
    canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));
    ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
@@ -2562,7 +3513,7 @@ async function preparePortrait(file){
    const data=canvas.toDataURL('image/jpeg',quality);
    if(data.startsWith('data:image/jpeg;base64,')&&data.length>23&&Math.ceil((data.length-23)*3/4)<=limit)return data;
   }
-  throw Error('Choose a smaller photo. This picture could not be reduced to 32 KB.');
+  throw Error('Choose a smaller image and try again.');
  }finally{
   img.onload=img.onerror=null;
   URL.revokeObjectURL(src);canvas.width=canvas.height=0
@@ -2571,7 +3522,7 @@ async function preparePortrait(file){
 
 function inputFields(k,r){
  if(k==='events')return eventInputs(r);
- return fieldList(k).map(([f,l,t,req])=>{
+ return (k==='admissions'&&r.online===true?'<p class="full explain">Online application. Confirm the family details and enter protected school file references. Mark the check as Verified or Not required only after review. Save and reopen the application to admit.</p>':'')+fieldList(k).map(([f,l,t,req])=>{
   const val=r[f]??(f==='date'?today():''),attr='name="'+f+'" '+(req?'required ':'');
   let html;
   if(t.startsWith('@')||t.includes(',')){
@@ -2583,7 +3534,7 @@ function inputFields(k,r){
   else if(t==='photo')return '<div class="full stack"><label>Photo<input type="file" name="photo" accept="image/jpeg,image/png,image/webp" aria-describedby="photoSize"></label>'+
    '<span id="photoSize" class="muted small">JPG, WebP or PNG up to 8 MB. New photos are resized on this device to 32 KB or less.</span>'+
    (hasPortrait(k,r)?'<div class="bar">'+portraitSlot(k,r)+'<label><input name="clearPhoto" type="checkbox">Remove photo</label></div>':'')+'</div>';
-  else html='<input '+attr+' type="'+(t==='year'||t==='int'?'number':t)+'" value="'+esc(val)+'" '+(t==='int'?'min="'+(['minimum','amount','quantity'].includes(f)?0:1)+'" max="99999999999" step="1"':t==='year'?'min="2000" max="2100"':f==='dob'||(f==='date'&&['students','admissions','teachers'].includes(k))?'max="'+today()+'"':'maxlength="180"')+'>';
+  else html='<input '+attr+' type="'+(t==='year'||t==='int'?'number':t)+'" value="'+esc(val)+'" '+(t==='int'?'min="'+(['minimum','amount','quantity','entitlement','extra','used','discarded'].includes(f)?0:1)+'" max="99999999999" step="1"':t==='year'?'min="2000" max="2100"':f==='dob'||(f==='date'&&['students','admissions','teachers'].includes(k))?'max="'+today()+'"':'maxlength="180"')+'>';
   return '<label '+(t==='memo'?'class="full"':'')+'><span>'+esc(l)+(req?' <em>*</em>':'')+'</span>'+html+'</label>'
  }).join('')
 }
@@ -2593,13 +3544,14 @@ function nextCode(k){
  return stem+String(Math.max(k==='students'?1000:0,...nums)+1).padStart(3,'0')
 }
 function editRecord(k,id,prefill={},application=null){
- if(!can(k))return;
+ if(id?!campusCanEdit(k,byId(k,id)):!campusCanAdd(k))return;
  const old=byId(k,id);
  if((k==='students'||k==='admissions')&&!db.classes.some(c=>!canManageSamples()||sampleRow(c)===sampleRow(old))){confirmDo('Create a class first','Each student needs a class. Create your classes and then return to the register.',()=>go('classes'),'Open classes');return}
  const r={...(k==='settings'?config():{}),...(['students','teachers'].includes(k)&&!id?{code:nextCode(k)}:{}),...prefill,...old};
  const formName=forms[k][1];
  modal((id?'Edit ':k==='messages'?'New ':'Add ')+formName,'<form id="recordform"><div class="formgrid">'+inputFields(k,r)+(k==='notices'?PhoneAlerts.scopeChoices(r):'')+'</div>'+footer(k==='messages'?'Send to inbox':application?'Admit student':'Save '+formName)+'</form>',fieldList(k).length>5);
  if(k==='events')connectEventFields($('#recordform'),r);
+ CampusOps.connect(k,r,$('#recordform'));
  if(old)connectPortrait(k,old);
  $('#recordform').onsubmit=async e=>{
   e.preventDefault();const form=e.currentTarget, fd=new FormData(form),item={...old,id:id||r.id||uid()};
@@ -2625,13 +3577,17 @@ function editRecord(k,id,prefill={},application=null){
     if(req&&!val?.trim())throw Error('Enter '+l.toLowerCase()+'.');
     item[f]=t==='int'&&val!==''?Number(val):val.trim();
    }
+   CampusOps.validate(k,item,old);
    if(k==='events')checkEvent(item,fd,old);
    if(k==='notices')item.sampleNotice=PhoneAlerts.scope(fd,old);
    if(k==='messages'){item.from=family()?'Family':'School';item.date=today()}
    if(k==='classes')item.subjects=[...new Set(item.subjects.split(',').map(x=>x.trim()).filter(Boolean))].join(', ');
    validateRecord(k,item);
    const changes=[{kind:k,record:item}];
-   if(application)changes.push({kind:'admissions',record:{...application,status:'Admitted',studentId:item.id}});
+   if(application){
+     if(application.online===true&&(!canAdmitReviewed(application)||item.verified!==application.verified||item.documents!==(application.documents||'')))throw Error('Match the document references and check saved in the online application.');
+     changes.push({kind:'admissions',record:{...application,status:'Admitted',studentId:item.id}});
+   }
    if(k==='students'&&old&&(item.status!==old.status||item.classId!==old.classId))changes.push({kind:'conduct',record:{id:uid(),studentId:item.id,date:today(),type:'Status change',details:classNameOf(old.classId)+' · '+old.status+' → '+classNameOf(item.classId)+' · '+item.status}});
    if(!old&&listView.tab===k){listView.q='';listView.idx=0;listView.filters={}}
    if(form.isConnected){
@@ -2642,6 +3598,10 @@ function editRecord(k,id,prefill={},application=null){
  }
 }
 function validateRecord(k,r){
+ if(k==='students'||k==='admissions'){
+  if(/(https?:\/\/|data:|www\.)/i.test(r.documents||''))throw Error('Enter internal file references only. Keep documents in protected school storage.');
+  if(r.verified==='Verified'&&!r.documents?.trim())throw Error('Enter the verified document references.');
+ }
  const others=db[k].filter(s=>s.id!==r.id);
  const same=(a,b)=>String(a).trim().toLowerCase()===String(b).trim().toLowerCase();
  if(r.code&&others.some(x=>same(x.code,r.code)))throw Error('This identification number is already in use.');
@@ -2666,7 +3626,7 @@ function validateRecord(k,r){
  if(k==='library'&&r.status==='On loan'&&(!r.borrower||!r.date||!r.due||r.date>r.due))throw Error('Enter the borrower and valid loan and return dates.')
 }
 function deleteRecord(k,id){
- const r=byId(k,id);if(!r||!can(k))return;
+ const r=byId(k,id);if(!campusCanDelete(k,r))return;
  const ref=Object.keys(refKey).find(f=>refKey[f]===k);
  if(ref&&kinds.some(t=>db[t].some(i=>i[ref]===id))){
   modal('This record has history','<p>Other records link to this entry. Keep it on file and update its status or assignments instead.</p><div class="actions">'+action('edit:'+k+':'+id,'Edit record','Pencil','btn primary')+'</div>');return
@@ -2674,7 +3634,28 @@ function deleteRecord(k,id){
  confirmDo('Remove '+forms[k][1]+'?',(r.name||r.title||'This entry')+' will be removed from the register.',()=>removeRecord(k,id),'Remove',true)
 }
 function facts(rows){return '<dl class="facts">'+rows.map(([key,v])=>'<div><dt>'+esc(key)+'</dt><dd>'+esc(v||'—')+'</dd></div>').join('')+'</dl>'}
-function viewRecord(k,id){
+function canAdmitReviewed(r){
+ return !!r&&r.status==='Pending'&&(r.online!==true||['Verified','Not required'].includes(r.verified));
+}
+function printAdmission(id){
+ const child=byId('students',id);
+ if(!child||!sees('students')||!sees('admissions'))return toast('Admission record unavailable.');
+ const application=db.admissions.find(r=>r.studentId===child.id&&sampleRow(r)===sampleRow(child));
+ const lines=arr=>'<table><tbody>'+arr.map(([k,v])=>'<tr><th style="width:36%;text-align:left">'+esc(k)+'</th><td style="white-space:normal;overflow-wrap:anywhere">'+esc(v||'—')+'</td></tr>').join('')+'</tbody></table>';
+ const data='<article class="st-card">'+(sampleRow(child)?'<b>SAMPLE RECORD</b>':'')+
+ '<h2>'+esc(child.name)+'</h2><p>Admission number <b>'+esc(child.code)+'</b> · '+esc(fmtDate(child.date))+'</p>'+
+ lines([['Class and section',classNameOf(child.classId)+' · '+child.category],['Date of birth',child.dob&&fmtDate(child.dob)],['Gender',child.gender],['Previous school',child.previous],['Parent or guardian',child.guardian],['Relationship',child.relationship],['Telephone',child.phone],['Email',child.email],['Home address',child.address],['Emergency contact',child.emergency],['Application date',application?.date&&fmtDate(application.date)],['Documents checked',child.verified||'Pending']])+
+ '<p>I confirm the information above and will tell the school if any contact details change.</p>'+
+ '<div class="st-signatures"><div>Parent or guardian</div><div>Admissions officer</div><div>Date and stamp</div></div></article>';
+ printDoc('Admission form',data)
+}
+function viewRecord(k,id,checked=false){
+ if(k==='medical'&&!checked&&sees('medical')&&byId(k,id)&&!sampleRow(byId(k,id))){
+  const owner=user,place=route,rev=byId(k,id)._rev;
+  if(rev)return Cloud.secure('medical-view',{id,rev}).then(res=>{
+   if(res.ok&&user===owner&&route===place&&byId(k,id)?._rev===rev&&!$('#dialog').open)viewRecord(k,id,true)
+  }).catch(e=>{if(user===owner)toast(e.message)})
+ }
  const r=byId(k,id);if(!r||!sees(k))return;
  const t=k+':'+id;
  const vals=fieldList(k).filter(([f])=>f!=='photo'&&r[f]!==undefined&&r[f]!=='').map(([f,l])=>[l,valueOf(k,r,f)]);
@@ -2697,15 +3678,24 @@ function viewRecord(k,id){
   if(can('messages'))links+=action('message:'+id,'Message','Mail');
   if(sees('conduct'))links+=action('history:'+id,'History','History');
  }
+ if(canFile(k,r))links+=action('files14:'+t,'Supporting documents','FileText');
+ if(k==='students'&&can('messages')&&!family())links+=action('contact14:'+t,'Contact guardian','Mail');
+ if(k==='events'&&can('notices')&&!r.classId&&['Everyone','Families','Staff'].includes(r.audience)&&!sampleRow(r))links+=action('contact14:'+t,'Draft notice','Bell');
  if(k==='classes'&&sees('students'))links+=action('class:'+id,'Class list','UsersRound');
  if(k==='messages'&&can('messages'))links+=action('message:'+r.studentId,'Reply','Mail');
- if(k==='admissions'&&r.status==='Pending'&&can('students'))links+=action('admit:'+id,'Admit student','UserRoundPlus','btn primary');
+ if(k==='students'&&sees('admissions'))links+=action('admissionprint:'+r.id,'Admission form','Printer');
+ if(k==='admissions'&&r.online===true){
+  vals.unshift(['Source','Online application']);
+  if(r.status==='Pending'&&!canAdmitReviewed(r))vals.push(['Next step','Check the applicant and documents. Edit and save the document check before admission.']);
+ }
+ if(k==='admissions'&&r.status==='Pending'&&can('students')&&canAdmitReviewed(r))links+=action('admit:'+id,'Admit student','UserRoundPlus','btn primary');
  if(k==='notices'){
    if(isAdmin()&&user.hasSamples)vals.push(['Recipients',sampleRow(r)||r.sampleNotice?'Sample accounts only':'School accounts']);
    links+=PhoneAlerts.sendButton(r)
  }
  if(k==='notices'||k==='messages')links+='<a class="btn" href="mailto:?subject='+encodeURIComponent(r.title||'Angeda Stars')+'&body='+encodeURIComponent(r.details)+'">Draft email</a>';
- if(can(k)&&k!=='messages'&&r.status!=='Admitted')links+=action('edit:'+t,'Edit','Pencil');
+ links+=CampusOps.controls(k,r,vals);
+ if(campusCanEdit(k,r))links+=action('edit:'+t,'Edit','Pencil');
  const details=printing=>'<div class="bar">'+(r.name?avatar(r):'')+'<h3>'+esc(title)+'</h3>'+sampleLabel(r)+'</div>'+(printing?'':portraitSlot(k,r))+facts(vals);
  modal(forms[k][0],'<div id="recorddetails">'+details(false)+'</div><div class="actions">'+links+action('printrow','Print','Printer')+'</div>',vals.length>6);
  connectPortrait(k,r);
@@ -3073,7 +4063,7 @@ const PhoneAlerts = (() => {
 
 function settingsPage(){
  const s=config();
- return pageHead('Settings','School profile, access and data management.')+`<div class="grid2"><div class="panel pad stack"><div class="bar">${chip('School')}<h2>School profile</h2></div>${facts([['School',s.name],['Motto',s.motto],['Location',s.location],['Academic period',s.term+' · '+s.year],['Email',s.email],['Phone',s.phone]])}${can('settings')?'<div class="bar">'+action('edit:settings:'+s.id,'Edit school profile','Pencil')+'</div>':''}</div>
+ return pageHead('Settings','School profile, access and data management.')+`<div class="grid2"><div class="panel pad stack"><div class="bar">${chip('School')}<h2>School profile</h2></div>${facts([['School',s.name],['Motto',s.motto],['Location',s.location],['Online admissions',s.intake||'Open'],['Academic period',s.term+' · '+s.year],['Email',s.email],['Phone',s.phone]])}${can('settings')?'<div class="bar">'+action('edit:settings:'+s.id,'Edit school profile','Pencil')+'</div>':''}</div>
  <div class="panel pad stack"><div class="bar">${chip('Cloud','green')}<h2>School account</h2></div><p class="explain">Signed in as ${esc(user.email)}. Refresh records to load the latest changes from Supabase. Your session ends after 20 minutes of inactivity.</p>
  <div class="bar">${action('sync','Refresh records','RefreshCw','btn primary')+action('password','Change password','KeyRound')+action('secure','Two-step verification','KeyRound')}${isAdmin()?action('members','Manage access','UsersRound')+action('audit','Activity log','History'):''}${canManageSamples()?action('samples','Sample accounts','GraduationCap'):''}</div></div>
  ${sees('notices')?'<section class="panel pad stack" id="phoneSettings">'+PhoneAlerts.controls()+'</section>':''}
@@ -3659,14 +4649,14 @@ async function memberPanel() {
     }
     function links() {
       const kind=role.value;
-      const force=privileged(kind);
+      const force=['admin','director','head','deputy','nurse','bursar'].includes(kind);
       const login=find('#memberLogin');
       if(login){
         if(!kind||kind==='learner')setContents(login);
         else if(!login.firstChild)login.innerHTML='<div class="stack">'+memberLoginFields(v,true)+'</div>';
       }
       find('#memberFactor').innerHTML=check('mfa','yes','Require an authenticator code',force||v.requireMfa)+
-        '<p class="muted small">'+(force?'Administrators and directors need an authenticator.':record?.enrolled?'An enrolled authenticator remains active in Supabase.':'When required, the user sets up their authenticator at sign-in.')+'</p>';
+        '<p class="muted small">'+(force?'This role requires an authenticator at sign-in.':record?.enrolled?'An enrolled authenticator remains active in Supabase.':'When required, the user sets up their authenticator at sign-in.')+'</p>';
       form.elements.mfa.disabled=force;
       const box=find('#memberLinks');
       if(kind==='teacher') {
@@ -3731,7 +4721,7 @@ async function memberPanel() {
       ...(['parent','learner'].includes(v.role)?[['Students',v.studentIds.map(id=>{
         const s=byId('students',id);return s?studentLabel(s):id;
       }).join(', ')]]:[]),
-      ['Authenticator',v.requireMfa||v.enrolled||privileged(v.role)?'Required':'Optional']
+      ['Authenticator',v.requireMfa||v.enrolled||['admin','director','head','deputy','nurse','bursar'].includes(v.role)?'Required':'Optional']
     ];
     if(action==='create'){
       const summary='<div class="panel pad stack loginIdentity">'+details.map(([k,val])=>'<div class="bar between"><span class="muted small">'+esc(k)+'</span><strong>'+esc(val)+'</strong></div>').join('')+'</div>';
@@ -3789,12 +4779,13 @@ function policy(which){
  <p>After checking a member’s identity, an administrator can issue a new password. The administrator sees it once for private handover. Existing passwords cannot be retrieved. You can change yours in Settings. An administrator reset ends prior school sessions and disconnects alerts on your devices. Two-step verification stays in place.</p>
  <p>If you turn on phone alerts, Supabase links your account to this browser’s delivery address and subscription keys. The phone or browser provider relays a general alert and may hold it for up to three days if you are offline. Open the app and sign in to read the notice. The lock screen never includes the notice text or pupil records.</p>
  <p>Use a personal device. To disconnect it, turn off alerts in Settings or sign out manually while online. Closing the app and automatic timeouts leave alerts on. A notice already sent may still arrive. Tell the school if you lose your device.</p>
+ <h3>Admission enquiries</h3><p>Guardians can apply without a school account. We keep application details for review, log uploads and access to private scans, and use a temporary masked network identifier to limit repeated applications. Contact the school to correct an application, ask about retention or request deletion. No applicant receives a sign-in or pupil record automatically.</p>
  <h3>Children and sensitive information</h3>
  <p>We receive information from pupils, guardians and authorised school staff. Adults should explain this notice to children in age-appropriate language. The school must identify the lawful reason for each use, obtain parental or guardian permission where required and limit sensitive details to what is necessary. Contact us about optional information or withdrawal of consent. Missing essential details may prevent enrolment, safe care or access to a service.</p>
  <h3>Who can see information</h3>
  <p>Approved accounts have different permissions. Family access is limited to linked pupils and school information shared with them. Authorised administrators and the project owner have broader access. The school may disclose records to authorities when legally required. This portal does not sell information or use pupil data for advertising.</p>
  <h3>Where information is processed</h3>
- <p>Supabase handles authentication and hosts the school database in Ireland, outside Uganda. Service providers may handle logs and email delivery. The web host serves the sign-in screen, school photographs and application files. These files can be publicly accessible. The host may record network details such as your IP address to operate and protect the site. Supabase checks your identity and school permissions before returning records. The school must confirm that the safeguards for processing outside Uganda are in place.</p>
+ <p>Supabase handles authentication and hosts the school database in Ireland, outside Uganda. Service providers may handle logs and email delivery. The web host serves the sign-in screen, school photographs and public app code. Admission details and private scans are stored separately in Supabase. The host may record network details such as your IP address to operate and protect the site. Supabase checks your identity and school permissions before returning records. The school must confirm that the safeguards for processing outside Uganda are in place.</p>
  <h3>Retention and security</h3>
  <p>Records remain in the database until removed. Changes and previous versions, including deleted entries, may remain in the audit history and backups. There is no automatic expiry of school records in the app. The school is responsible for reviewing, archiving and securely deleting records under its retention schedule and applicable obligations.</p>
  <p>Use an individual account, turn on two-step verification and sign out on shared devices. Protect any files you print or export. Report lost devices, misdirected records or suspected unauthorised access to the school immediately.</p>
@@ -3844,6 +4835,7 @@ function loginScreen(message=''){
  <p class="loginMessage" role="alert" hidden></p>
  <button type="submit" class="enter">Sign in${icon('LogIn',19)}</button>
  </form>
+ <div class="apply14">New family? ${action('apply14','Apply for admission','GraduationCap','gtext')}</div>
  </section>
  <footer class="gfoot">${policyLinks()}</footer>
  </div></main>`;
@@ -3889,10 +4881,15 @@ document.addEventListener('submit',async e=>{
 });
 async function dispatch(code){
  const [cmd,a,...parts]=code.split(':'),b=parts.join(':');
- if(!user&&!['close','loginhelp','privacy','cookies','probe','photo','reveal'].includes(cmd))return;
+ if(!user&&!['apply14','close','loginhelp','privacy','cookies','probe','photo','reveal'].includes(cmd))return;
  if(user&&['loginhelp','photo','reveal'].includes(cmd))return;
  if(user&&(enforceIdle()||removingSamples))return;
  switch(cmd){
+ case 'campus-op':CampusOps.open(a,b);break;
+ case 'apply14':await publicAdmission();break;
+ case 'files14':await admissionFiles(a,b);break;
+ case 'contact14':communications14(a,b);break;
+ case 'excel14':exportList(true);break;
  case 'push-open':await PhoneAlerts.openBoard();break;
  case 'push-later':PhoneAlerts.later();break;
  case 'push-on':await PhoneAlerts.enable();break;
@@ -3925,8 +4922,11 @@ async function dispatch(code){
  case 'statement':Finance.statement(a);break;
  case 'guardian':editRecord('parents','',{studentId:a});break;
  case 'message':editRecord('messages','',{studentId:a});break;
+ case 'admissionprint':printAdmission(a);break;
  case 'admit':{
-  const r=byId('admissions',a);editRecord('students','',{name:r.name,category:r.category,dob:r.dob,gender:r.gender,guardian:r.guardian,phone:r.phone,classId:r.classId,previous:r.previous},r);break}
+  const r=byId('admissions',a);
+  if(!can('admissions')||!canAdmitReviewed(r))return toast('Open the pending application and complete the document check first.');
+  editRecord('students','',{name:r.name,category:r.category,dob:r.dob,gender:r.gender,guardian:r.guardian,phone:r.phone,classId:r.classId,previous:r.previous,documents:r.documents,verified:r.verified},r);break}
  case 'defaults':newClasses();break;
  case 'backup':if(isAdmin())confirmDo('Export school records?','This full download includes photos, private pupil, health and financial information. It may use more data. Save it only on a protected school device.',()=>{closeModal();backup()},'Export records');break;
  case 'audit':await auditView();break;
