@@ -80,6 +80,14 @@ textarea{min-height:92px;resize:vertical}input:focus,textarea:focus,select:focus
  .st-page .tabs button{flex-shrink:0}
 }
 @media print{
+ #print .printmark{position:fixed;top:50%;left:50%;width:60%;max-width:108mm;height:auto;transform:translate(-50%,-50%);opacity:.1;pointer-events:none;z-index:0}
+ #print .printcontent{position:relative;z-index:1;overflow-wrap:anywhere}
+ #print .printheader img{flex:none}
+ #print .printheader,#print .printfoot,#print .fin-detail>div{break-inside:avoid}
+ #print .printfoot{break-before:avoid;margin-top:16px}
+ #print .st-facts,#print .fin-total{background:transparent;border:1px solid #aebbc8;break-inside:avoid}
+ #print h1,#print h2,#print h3{break-after:avoid}
+ #print thead{display:table-header-group}
  .st-card{padding:0}
  .st-card table{width:100%;font-size:10pt}
  .st-card th,.st-card td{white-space:normal;overflow-wrap:anywhere;padding:7px}
@@ -158,7 +166,7 @@ textarea{min-height:92px;resize:vertical}input:focus,textarea:focus,select:focus
 }
 @media print {
   .fin-table {overflow:visible}
-  .fin-table table :is(th,td) {white-space:normal !important;padding:5px 4px !important;font-size:9pt}
+  #print .fin-table th,#print .fin-table td {white-space:normal;overflow-wrap:anywhere;padding:5px 4px;font-size:9pt}
   .fin-table tr {break-inside:avoid}
   .fin-table small {font-size:8pt}
   .fin-link {color:inherit}
@@ -224,7 +232,7 @@ html {
  --hair:1px solid #fff8;--shade:0 6px 20px #4f161018,inset 0 1px 1px #fff4;
  background:#b29180;color-scheme:light;
 }
-body:before{content:"";position:fixed;inset:0;background:linear-gradient(100deg,#2f121521,#b9999229),var(--court) center/cover no-repeat;z-index:-1;filter:saturate(.72)}
+body.school-open:before{content:"";position:fixed;inset:0;background:linear-gradient(100deg,#2f121521,#b9999229),var(--court) center/cover no-repeat;z-index:-1;filter:saturate(.72)}
 body{min-height:100vh;-webkit-font-smoothing:antialiased}
 #app{padding:var(--rim) var(--outside)}
 
@@ -568,7 +576,7 @@ tbody tr:hover{background:#fff5f3}
  #sidebar{transition:width .24s ease,transform .22s ease, visibility .22s ease}
 }
 
-:root{--court:url("courtyard.webp");--front:url("front.webp?v=4f1400a388e8")}
+:root{--court:url("courtyard.webp");--front:url("front.webp?v=0d2320483d62")}
 #app.atgate{padding:0}
 .gate{--wine:#811638;--gray:#745f65;min-height:100vh;min-height:100svh;display:grid;grid-template-columns:minmax(0,1.07fr) minmax(445px,1fr);background:radial-gradient(ellipse at 100% 5%,#ffeff0,transparent 48%),#fffaf7;color:#2b1a22;padding:clamp(14px,1.45vw,28px)}
 .campus{position:relative;isolation:isolate;overflow:hidden;display:flex;flex-direction:column;justify-content:space-between;color:#fff;border-radius:30px;padding:clamp(24px,3vw,65px);background:#803144;box-shadow:0 10px 30px #6b132315}
@@ -714,3 +722,5 @@ tbody tr:hover{background:#fff5f3}
 #phoneSettings .bar{flex-wrap:wrap}
 #phoneReview [role=status]:empty{display:none}
 @media(max-width:520px){.phonePrompt .bar{width:100%;justify-content:space-between}.phonePrompt .btn{padding-inline:12px}}
+
+.securityReminder{margin:0 0 16px;border-left:4px solid var(--wine,#811638)}

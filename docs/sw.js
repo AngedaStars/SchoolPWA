@@ -1,4 +1,4 @@
-// Build 772398cbb0bb8255. A live school always needs a fresh session and connection.
+// Build a7e8ed3de3d427ca. A live school always needs a fresh session and connection.
 // Clear old shell caches without navigating windows that may have unsaved forms.
 self.addEventListener('install', event=>event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate', event=>event.waitUntil((async()=>{
@@ -18,23 +18,33 @@ self.addEventListener('fetch',event=>{
  event.respondWith(fetch(request,{cache:'no-cache'}));
 });
 
+function portalWindow(tab){
+ const url=new URL(tab.url),base=self.registration.scope;
+ url.hash='';url.search='';
+ return url.href===base||url.href===new URL('index.html',base).href
+}
 // The worker never displays remote content or navigates to a remote payload URL.
 self.addEventListener('push', event=>{
- event.waitUntil(self.registration.showNotification('Angeda Stars',{
+ const display=self.registration.showNotification('Angeda Stars',{
    body:'New school notice. Tap to open the noticeboard.',
    icon:new URL('icon-192.png',self.registration.scope).href,
    lang:'en-UG'
- }))
+ });
+ // An open register or draft must remain in place until the member chooses to leave.
+ const inform=self.clients.matchAll({type:'window'}).then(tabs=>{
+   for(const tab of tabs){
+     try{if(portalWindow(tab))tab.postMessage({type:'angeda-notice-arrived'})}catch{/* Window closed. */}
+   }
+ }).catch(()=>{});
+ event.waitUntil(Promise.all([display,inform]))
 });
 self.addEventListener('notificationclick',event=>{
  event.notification.close();
  event.waitUntil((async()=>{
    const base=self.registration.scope;
-   const entry=new URL('index.html',base).href;
    const clients=await self.clients.matchAll({type:'window'});
    for(const tab of clients){
-     const url=new URL(tab.url);url.hash='';url.search='';
-     if((url.href===base||url.href===entry)&&'focus' in tab){
+     if(portalWindow(tab)&&'focus' in tab){
        try{
          const focused=await tab.focus();
          (focused||tab).postMessage({type:'angeda-open-notices'});

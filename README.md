@@ -36,7 +36,7 @@ Use **Need help? → Check connection** to test the GitHub Pages site without si
 
 ## Keep data use low
 
-- To see changes made by another person, select **Settings → Refresh records** in the open session. Reloading the browser ends the session and requires a fresh sign-in.
+- Returning to the dashboard or Communications checks for changes at most once a minute while online. Open forms and searches are left alone. To refresh immediately, select **Settings → Refresh records** in the open session. Reloading the browser ends the session and requires a fresh sign-in.
 - The portal leaves portraits out of the initial register download. Open a record and select **Show photo** when you need to see one. The browser reduces the size of new portraits before upload.
 - The web host serves campus images, the crest, icons and the typeface. Keep these assets in `docs` so the portal can load them directly.
 - A full export can transfer substantially more data than a normal refresh. Only take a backup when needed under the school’s backup policy. Store it securely outside the repository.
@@ -59,13 +59,21 @@ When creating an adult account, leave the ID blank to assign one automatically. 
 
 The portal has no public registration form. Review [Supabase sign-up settings](https://supabase.com/docs/guides/auth/general-configuration) separately and keep email confirmation enabled. If using email recovery outside the portal, verify [email delivery](https://supabase.com/docs/guides/auth/auth-smtp) and [approved redirect URLs](https://supabase.com/docs/guides/auth/redirect-urls).
 
+### Teaching assignments and reports
+
+Under **Settings → Manage access**, select the teacher, choose each class and tick the subjects taught in that class. Without a selected subject, the teacher cannot enter marks. Teaching assignments do not automatically include new subjects.
+
+For class teacher printing, use one active teaching record in **Teachers & staff** with the same verified email as the account. In **Classes**, choose that staff member as **Class teacher**. The account must also have access to that class. Confirm the assignment before sharing access. Duplicate email matches disable teacher printing until corrected.
+
+**Academics → Report cards** opens the selected pupil’s full card. Teachers can see cards for pupils in their assigned classes. Only the assigned class teacher gets the teacher print action, which checks the assignment again. Existing school leadership and family permissions still apply. The school crest appears behind printed documents. Use A4 and hide sample records before printing official documents.
+
 ## Phone alerts
 
 Install the app from the approved HTTPS address and open it from its icon. On iPhone or iPad, use Safari → Share → Add to Home Screen on iOS or iPadOS 16.4 or later. On each personal device, sign in and choose **Settings → Phone alerts → Enable phone alerts**, then allow notifications. Closing the app or an idle timeout leaves alerts on. To disconnect a device, turn alerts off or sign out manually while online.
 
 An administrator can open **Communications → Noticeboard**, choose a group and audience, then save a notice. To alert phones, open the saved notice, review the recipients and choose **Send phone alert → Send now**. The lock screen shows a general message. Members open the noticeboard to read the announcement.
 
-Delivery depends on connectivity, browser support and phone settings. Providers can retain an accepted alert for up to three days while a device is offline. If attempts remain queued or failed, retry the same notice later. The service skips subscriptions already accepted for that revision. Verify delivery on real devices before relying on this channel.
+Choose **Check delivery** to read the latest counts without sending another alert. Acceptance by a provider does not tell you whether someone saw a notification. Delivery depends on connectivity, browser support and phone settings. Providers can retain an accepted alert for up to three days while a device is offline. If attempts remain queued or failed, retry the same notice later. The service skips subscriptions already accepted for that revision. Verify delivery on real devices before relying on this channel.
 
 ## Test accounts
 

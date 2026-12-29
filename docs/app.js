@@ -60,8 +60,31 @@ function csv(name,rows){
 function printDoc(title,html){
  if(canManageSamples()&&includeSamples&&['attendance','academics','timetable','reports'].includes(route))
     html='<p><strong>Sample records are visible. Hide samples before printing official reports.</strong></p>'+html;
- const s=config();$('#print').innerHTML='<div class="printheader"><img src="'+CREST+'" width="78"><div><h2>'+esc(s.name)+'</h2><p>'+esc(s.location)+'</p><p>'+esc([s.phone,s.email].filter(Boolean).join(' · '))+'</p></div></div><h1>'+esc(title)+'</h1>'+html+'<div class="printfoot">'+esc(s.motto)+' · '+fmtDate(today())+'</div>';
- window.print()
+ const s=config(),sheet=$('#print');
+ // A normal image is printed even when the browser omits background graphics.
+ sheet.innerHTML='<img class="printmark" src="icon-512.png" alt="" aria-hidden="true" decoding="sync">'+
+   '<div class="printcontent"><div class="printheader"><img src="'+CREST+'" width="78" height="78" alt=""><div><h2>'+esc(s.name)+'</h2><p>'+esc(s.location)+'</p><p>'+esc([s.phone,s.email].filter(Boolean).join(' · '))+'</p></div></div><h1>'+esc(title)+'</h1>'+html+'<div class="printfoot">'+esc(s.motto)+' · '+fmtDate(today())+'</div></div>';
+ const mark=sheet.querySelector('.printmark');
+ if(!mark||mark.complete&&mark.naturalWidth)return window.print();
+ // Wait for the larger crest on first use. Fall back to the cached school icon on slow connections.
+ const timer=setTimeout(fallback,3000);
+ function ready(){
+   clearTimeout(timer);
+   mark.onload=mark.onerror=null;
+   if(mark.isConnected)window.print();
+ }
+ function fallback(){
+   clearTimeout(timer);
+   if(!mark.isConnected)return;
+   mark.onerror=()=>{
+     if(!mark.isConnected)return;
+     sheet.replaceChildren();
+     toast('Could not load the school logo. Reconnect and try printing again.');
+   };
+   mark.src=CREST;
+ }
+ mark.onload=ready;
+ mark.onerror=fallback;
 }
 window.addEventListener('afterprint',()=>$('#print').replaceChildren());
 function assemble(data){
@@ -100,7 +123,8 @@ function startCloud(pkg){
  if(!pkg?.user?.id||!pkg.user.role||!Array.isArray(pkg.writable)||!Array.isArray(pkg.readable)||!pkg.data||typeof pkg.data!=='object')throw Error('The school workspace could not be loaded. Sign in again.');
  if(user?.id!==pkg.user.id||user?.role!==pkg.user.role||!pkg.user.hasSamples)includeSamples=true;
  mode='cloud';user=pkg.user;rights=pkg.writable;readable=pkg.readable;
- scopeVersion++;scopeRows(assemble(pkg.data));lastInput=Date.now();go('home');
+ document.body.classList.add('school-open');
+ lastBoardSync=Date.now();boardDay=today();scopeVersion++;scopeRows(assemble(pkg.data));lastInput=Date.now();go('home');
 }
 function commitError(message){toast(message);return false}
 async function commit(changes,message='Saved'){
@@ -454,6 +478,7 @@ const Cloud = (() => {
       }catch(e){if([401,403,428].includes(e.status))expire(c);throw e}
     },
     load: () => run('load'),
+    teacherCard: request => run('teacher-card',[request]),
     commit: changes => run('commit', changes.map(change=>({...change,v:7}))),
     photo: (kind,id,revision)=>run('photo',[{kind,id,revision}]),
     async exportSchool(){
@@ -532,7 +557,9 @@ const study = (() => {
   const periodLabel = (p=current()) => p.term+' · '+p.year;
   const availableClasses = ()=>db.classes.filter(c=>user.role!=='teacher'||user.classIds?.includes(c.id));
   const subjectsFor = c=>[...new Set((c?.subjects||'').split(',').map(t=>t.trim()).filter(Boolean))];
-  const allowedSubject = subject=>user.role!=='teacher'||user.subjects?.includes('*')||user.subjects?.some(a=>a.trim().toLowerCase()===subject.toLowerCase());
+  const allowedSubject = subject=>user.role!=='teacher'||(subject!=='*'&&user.classIds?.includes(s.classId)&&
+    user.subjects?.some(a=>a==='@'+s.classId+'/'+subject||
+      (user.classIds.length===1&&!a.startsWith('@')&&a.trim().toLowerCase()===subject.toLowerCase())));
   const className = id=>byId('classes',id)?.name||'—';
   const teacherName = id=>byId('teachers',id)?.name||'—';
   const ruleSet = (p=current()) => (db.grading||[]).find(x=>sameTerm(x,p))||{thresholds:thresholdDefaults,weight:30};
@@ -660,7 +687,8 @@ const study = (() => {
   // Marks are percentages. Rounding occurs once, after weighting.
   const periodId = p=>p.year+'-'+p.term;
   function academicPeriods(){
-    const all = [current(), ...db.marks.map(({year,term})=>({year,term}))];
+    const more=user.role==='teacher'&&s.academic==='reports'&&s.reportOwner===s.studentId&&s.reportClass===s.classId?s.reportPeriods||[]:[];
+    const all = [current(), ...more, ...db.marks.map(({year,term})=>({year,term}))];
     return [...new Map(all.map(p=>[periodId(p),p])).values()].sort((a,b)=>periodId(b).localeCompare(periodId(a)));
   }
   const period = ()=>academicPeriods().find(p=>periodId(p)===s.term)||current();
@@ -685,7 +713,7 @@ const study = (() => {
   function markSheet(){
     const roster=activeRoster();
     if(!roster.length)return empty('No active learners in this class.');
-    const map=markEntries(), rules=ruleSet(), write=can('marks');
+    const map=markEntries(), rules=ruleSet(), write=can('marks')&&allowedSubject(s.subject);
     const list=roster.map(x=>map.get(x.id));
     const scores=list.map(x=>result(x,rules)).filter(Boolean).map(t=>t.score);
     const title=s.subject+' · '+className(s.classId);
@@ -753,7 +781,7 @@ const study = (() => {
   }
   async function importMarks({file}){
     const form=$('[data-study-form="marks"]');
-    if(!form||!can('marks'))return;
+    if(!form||!can('marks')||!allowedSubject(s.subject))return;
     if(!file?.size||file.size>1000000)return toast('Choose a filled CSV template up to 1 MB.');
     try{
       const text=await file.text();
@@ -778,7 +806,7 @@ const study = (() => {
   }
   async function saveMarks(values){
     const map=markEntries(), rules=ruleSet(), changes=[];
-    if(!can('marks') || !s.subjects.includes(s.subject))return toast('You cannot mark this subject.');
+    if(!can('marks') || !allowedSubject(s.subject) || !s.subjects.includes(s.subject))return toast('You cannot mark this subject.');
     for(const [i,p] of activeRoster().entries()){
       const prior=map.get(p.id), ca=values['ca'+i]===''?null:Number(values['ca'+i]), exam=values['exam'+i]===''?null:Number(values['exam'+i]), comment=values['comment'+i].trim();
       if ([ca,exam].some(v=>v!==null&&(!Number.isFinite(v)||v<0||v>100)))return toast('Use marks between 0 and 100.');
@@ -814,9 +842,10 @@ const study = (() => {
     if(changes.length>1&&!confirm('Recalculate '+(changes.length-1)+' affected marks for '+periodLabel()+'?'))return;
     return commit(changes,'Grading rules updated');
   }
-  function learnerCard(p,per){
-    const entries=db.marks.filter(m=>m.studentId===p.id&&sameTerm(m,per));
-    const classId=entries[0]?.classId||p.classId, cls=byId('classes',classId);
+  function learnerCard(p,per,card=null){
+    const entries=card?card.marks:db.marks.filter(m=>m.studentId===p.id&&sameTerm(m,per));
+    if(user.role==='teacher'&&!card)return empty('Choose a student to view the report card.');
+    const classId=card?.classId||entries[0]?.classId||p.classId, cls=byId('classes',classId);
     const subjects=[...new Set([...subjectsFor(cls),...entries.map(m=>m.subject)])];
     const rules=ruleSet(per), stats=attendanceStats(db.attendance.filter(a=>a.studentId===p.id&&sameTerm(a,per)));
     const completed=[];
@@ -842,18 +871,53 @@ const study = (() => {
   }
   function printReport(studentId,per=current()) {
     const p=byId('students',studentId);
-    if(!p)return toast('Learner not available.');
+    if(!p||!sees('marks'))return toast('Learner not available.');
+    if(user.role==='teacher')return fetchTeacherCard(true);
     return printDoc('Term report card',learnerCard(p,per));
   }
   function reportPage(){
-    const per=period();
+    const per=period(), teacher=user.role==='teacher';
     const enrolled=new Set(db.marks.filter(m=>sameTerm(m,per)&&m.classId===s.classId).map(m=>m.studentId));
-    const people=db.students.filter(p=>enrolled.has(p.id)||p.classId===s.classId&&p.status==='Active').sort((a,b)=>a.name.localeCompare(b.name));
+    const people=db.students.filter(p=>teacher?p.classId===s.classId:
+      enrolled.has(p.id)||p.classId===s.classId&&p.status==='Active').sort((a,b)=>a.name.localeCompare(b.name));
     if (!people.length)return empty('No learners for this term.');
     const person=people.find(x=>x.id===s.studentId)||people[0];
     s.studentId=person.id;
-    return `<section class="panel"><div class="bar between pad">${filter('studentId','Learner',people.map(x=>[x.id,recordName(x)+' · '+x.code]))}${action('card','Print report card','Printer','primary')}</div>
-      ${learnerCard(person,per)}</section>`;
+    const chooser=filter('studentId','Learner',people.map(x=>[x.id,recordName(x)+' · '+x.code+(x.status&&x.status!=='Active'?' · '+x.status:'')]));
+    return '<section class="panel"><div class="bar between pad">'+chooser+
+      (teacher?'<div id="teacherPrint"></div>':action('card','Print report card','Printer','primary'))+'</div>'+
+      (teacher?'<div id="teacherCard" class="pad" aria-live="polite">Loading report card…</div>':learnerCard(person,per))+'</section>';
+  }
+  // Read one complete card without granting write access to other subjects.
+  // A print request is authorised again even if the class teacher changed while viewing.
+  async function fetchTeacherCard(print=false){
+    if(user?.role!=='teacher'||route!=='academics'||s.academic!=='reports')return;
+    const panel=$('#teacherCard'),tools=$('#teacherPrint'),student=byId('students',s.studentId);
+    if(!panel?.isConnected||!tools||!student||panel.dataset.loading||student.classId!==s.classId)return;
+    if(print&&!tools.querySelector('[data-study="card"]'))return;
+    const owner=user,per=period(),classId=s.classId,studentId=student.id;
+    const active=()=>owner===user&&panel.isConnected&&studentId===s.studentId&&classId===s.classId&&
+      route==='academics'&&s.academic==='reports'&&periodId(per)===s.term;
+    panel.dataset.loading='1';
+    tools.textContent=print?'Checking print access…':'';
+    try{
+      const card=await Cloud.teacherCard({studentId,classId,term:per.term,year:String(per.year),print});
+      if(!active())return;
+      if(!card||card.studentId!==studentId||card.classId!==classId||!sameTerm(card,per)||
+        !Array.isArray(card.marks)||typeof card.canPrint!=='boolean')throw Error('Unable to verify this report card. Refresh and try again.');
+      s.reportPeriods=Array.isArray(card.periods)?card.periods:[];
+      s.reportOwner=studentId;s.reportClass=classId;
+      const menu=$('[data-study-filter="term"]');
+      if(menu)menu.innerHTML=options(academicPeriods().map(p=>[periodId(p),periodLabel(p)]),s.term);
+      const html=learnerCard(student,per,card);
+      panel.innerHTML=html;
+      tools.innerHTML=card.canPrint?action('card','Print report card','Printer','primary'):'<span class="muted small">View only · Class teacher prints</span>';
+      if(print&&card.canPrint)printDoc('Term report card',html);
+    }catch(e){
+      if(!active())return;
+      tools.innerHTML=action('reload-card','Reload report','RefreshCw');
+      panel.textContent=e.message||'Could not load the report card.';
+    }finally{delete panel.dataset.loading}
   }
   function performancePage(){
     const per=period(), rules=ruleSet(per);
@@ -952,11 +1016,13 @@ const study = (() => {
     const {id,type,...rest}=values;
     const record={...byId('timetable',id),...rest,...current(),id:id||uid(),room:values.room.trim()};
     if(!record.room)return toast('Enter the room name.');
-    if(!subjectsFor(byId('classes',record.classId)).includes(record.subject))return toast('Add subjects to this class before scheduling.');
+    const cls=byId('classes',record.classId),teacher=byId('teachers',record.teacherId);
+    if(!cls||!teacher||sampleRow(cls)!==sampleRow(teacher))return toast('Select a class and teacher from the same calendar.');
+    if(!subjectsFor(cls).includes(record.subject))return toast('Add subjects to this class before scheduling.');
     if(record.start>=record.end)return toast('Choose an end time after the start time.');
     if(type==='One-time exam')record.day=weekdays[(new Date(record.date+'T12:00:00Z').getUTCDay()+6)%7];
     else record.date='';
-    const other=db.timetable.find(x=>overlaps(record,x));
+    const other=db.timetable.find(x=>sampleRow(x)===sampleRow(cls)&&overlaps(record,x));
     if(other){
       const who=record.classId===other.classId?className(record.classId):record.teacherId===other.teacherId?teacherName(record.teacherId):record.room;
       return toast(who+' is already booked for '+other.subject+' on '+other.day+' from '+other.start+' to '+other.end+'.');
@@ -1036,16 +1102,24 @@ const study = (() => {
       if(confirm(kind==='timetable'?'Delete this period?':'Delete this learning record?'))return removeRecord(kind,id,'Record removed');
     }
     if(key==='rules'&&mayLeave())return editRules();
+    if(key==='reload-card')return fetchTeacherCard();
     if(key==='card')return printReport(s.studentId,period());
     if(!output)return;
     if((key==='print'||key==='export')&&document.querySelector('[data-study-form][data-edited]')&&!confirm('This includes saved entries only. Continue?'))return;
     if(key==='export')return csv('Angeda-'+s.route+'-'+today()+'.csv',output.rows);
     if(key==='print')return printDoc(output.title,`<h3>${esc(output.subtitle)}</h3>`+plainTable(output.rows));
   });
-  return {page,printReport,score:m=>result(m,ruleSet(m))?.score??null};
+  return {page,printReport,fetchTeacherCard,score:m=>result(m,ruleSet(m))?.score??null};
 })();
 function studyPage(page,params){return study.page(page,params);}
-function studyReport(studentId){return study.printReport(studentId);}
+function studyReport(studentId){
+ if(user?.role==='teacher'){
+   const p=byId('students',studentId);
+   if(!p||!user.classIds?.includes(p.classId)||!byId('classes',p.classId))return toast('Student not available in your assigned classes.');
+   return go('academics',{studentId});
+ }
+ return study.printReport(studentId);
+}
 /* Angeda Stars • financial records
    All monetary values are whole UGX. Receipts, adjustments and payroll keep
    separate records. Balances are derived from posted entries at read time. */
@@ -1963,11 +2037,49 @@ function shell(){
  ${user.isSample===true?'<div class="sampleBanner" role="note"><strong>Sample account</strong> · Use fictional information only.</div>':''}
  ${sampleScopeBar()}<div id="phoneNudge">${PhoneAlerts.prompt()}</div><main id="view"></main></div>`
 }
+// A foreground check is incremental. Never redraw a register, a dialog or an active search.
+let lastBoardSync=0,boardDay='',checkingBoard=false;
+function quietBoard(){
+ return !!(user&&mode==='cloud'&&!busy&&!ending&&!removingSamples&&!document.hidden&&
+   ['home','comms'].includes(route)&&!$('#dialog')?.open&&
+   !document.querySelector('dialog[open], [data-study-form][data-edited], [aria-busy="true"]')&&
+   !document.activeElement?.matches?.('input,textarea,select,[contenteditable=true]'));
+}
+async function refreshBoard(){
+ if(checkingBoard||!quietBoard()||enforceIdle())return;
+ const day=today();
+ if(boardDay!==day){boardDay=day;agendaDate='';chartDay='';render()}
+ if(navigator.onLine===false||Date.now()-lastBoardSync<60000)return;
+ const who=user,before=loadedRows,version=scopeVersion,page=route;
+ checkingBoard=true;lastBoardSync=Date.now();
+ try{
+   const pkg=await Cloud.load();
+   if(!quietBoard()||user!==who||version!==scopeVersion||loadedRows!==before||route!==page){
+     if(user===who)lastBoardSync=0;
+     return;
+   }
+   if(!pkg?.user||pkg.user.id!==who.id||pkg.user.role!==who.role||pkg.user.isSample!==who.isSample){
+     return logOut('Your school access has changed. Sign in again.');
+   }
+   if(pkg.user===who)return;
+   user=pkg.user;rights=pkg.writable;readable=pkg.readable;
+   if(!user.hasSamples)includeSamples=true;
+   scopeRows(assemble(pkg.data));scopeVersion++;
+   if(!allPages.some(entry=>entry[0]===page&&allowed(entry)))return go('home');
+   render();
+ }catch{
+   if(who===user&&page===route&&navigator.onLine!==false)toast('Could not refresh school notices. Use Settings to retry.');
+ }finally{checkingBoard=false}
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)void refreshBoard()});
+window.addEventListener('online',()=>{lastBoardSync=0;void refreshBoard()});
+setInterval(()=>{if(!document.hidden&&user&&boardDay!==today())void refreshBoard()},60000);
 function go(p,params={}){
  if(!user)return;
  closeModal();closeMenu();document.body.classList.remove('shown');
  if(p==='home'){animateHome=true;agendaDate='';chartDay=''}
- route=allPages.some(x=>x[0]===p&&allowed(x))?p:'home';routeParams=params;render();window.scrollTo(0,0)
+ route=allPages.some(x=>x[0]===p&&allowed(x))?p:'home';routeParams=params;render();window.scrollTo(0,0);
+ if((p==='home'||p==='comms')&&Date.now()-lastBoardSync>=60000)void refreshBoard();
 }
 function render(){
  if(!user)return;
@@ -1975,6 +2087,10 @@ function render(){
  $('#app').className='';$('#app').innerHTML=shell();$('nav').scrollTop=hold;
  const p=routeParams;routeParams={};
  $('#view').innerHTML=route==='home'?(family()?portal():dashboard()):['academics','attendance','timetable'].includes(route)?studyPage(route,p):['finance','accounts','payroll'].includes(route)?financePage(route,p):route==='reports'?reports():route==='settings'?settingsPage():recordsPage(route,p);
+ if(route==='academics'&&user.role==='teacher'&&$('#teacherCard'))study.fetchTeacherCard();
+ if(route==='home'&&user.passwordOnly&&isAdmin()){
+   $('#view').insertAdjacentHTML('afterbegin','<aside id="mfaReminder" class="panel pad bar between securityReminder"><div><strong>Protect your school account</strong><p class="small muted">Use an authenticator code as well as your password.</p></div>'+action('secure','Set up two-step verification','KeyRound','btn small')+'</aside>');
+ }
  if(route==='home'&&!family())runFigures();
  document.title=pageName(route)+' · Angeda Stars';
 }
@@ -2017,7 +2133,8 @@ function ring(){
 
 // Visibility comes from the authenticated server projection. No local role filters.
 const eventGroups=['Everyone','Staff','Teachers','Parents','Students','Families'];
-const byEventDate=(a,b)=>[a.date,a.time||'',a.title].join(' ').localeCompare([b.date,b.time||'',b.title].join(' '));
+const eventDayLabel=new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Kampala',day:'numeric',month:'short',year:'numeric'});
+const byEventDate=(a,b)=>String(a.date).localeCompare(b.date)||String(a.time||'').localeCompare(b.time||'')||String(a.title).localeCompare(b.title);
 const eventSample=r=>r._sample===true||r.sampleEvent===true;
 const eventScopes=()=>canManageSamples()&&(typeof includeSamples==='undefined'||includeSamples);
 function eventReach(r){
@@ -2056,6 +2173,7 @@ function connectEventFields(form,r){
  const fields=form.elements;
  if(!fields)return;
  const scope=fields.namedItem('sampleEvent'),room=fields.namedItem('classId'),audience=fields.namedItem('audience');
+ if(r.classId&&room.value!==r.classId)room.selectedIndex=-1;
  function refresh(e){
   const sample=scope?scope.value==='sample':eventSample(r);
   if(e?.target===scope){
@@ -2078,22 +2196,41 @@ function checkEvent(item,fd,old){
 }
 function eventFilters(filters){
  const sel=(key,label,choices)=>'<select class="compact" aria-label="'+esc(label)+'" data-filter="'+key+'"><option value="">'+esc(label)+'</option>'+options(choices,filters[key])+'</select>';
- const rooms=db.classes.filter(c=>db.events.some(e=>e.classId===c.id)).map(c=>[c.id,c.name+(c._sample&&isAdmin()&&!c.name.endsWith('(Sample)')?' · Sample':'')]);
- const groups=eventGroups.filter(g=>db.events.some(e=>(e.audience||'Everyone')===g));
- const types=[...new Set(db.events.map(e=>e.type).filter(Boolean))].sort();
- return sel('period','All dates',[['upcoming','Today and later'],['past','Past dates']])+
+ const dates=new Set(),classIds=new Set(),audiences=new Set(),categories=new Set();
+ for(const event of db.events){
+  dates.add(event.date);
+  if(event.classId)classIds.add(event.classId);
+  audiences.add(event.audience||'Everyone');
+  if(event.type)categories.add(event.type)
+ }
+ const rooms=db.classes.filter(c=>classIds.has(c.id)).map(c=>[c.id,c.name+(c._sample&&isAdmin()&&!c.name.endsWith('(Sample)')?' · Sample':'')]);
+ const groups=eventGroups.filter(g=>audiences.has(g));
+ const types=[...categories].sort();
+ // A transfer or an audience change can remove the last option for a filter.
+ // Never keep filtering by a choice the user can no longer see or reset.
+ if(!eventScopes())delete filters.calendar;
+ if(!rooms.some(([id])=>id===filters.classId))delete filters.classId;
+ if(!groups.includes(filters.audience))delete filters.audience;
+ if(types.length<2||!categories.has(filters.type))delete filters.type;
+ if(!['upcoming','past'].includes(filters.period)&&!dates.has(filters.period))delete filters.period;
+ const periods=[['upcoming','Today and later'],['past','Past dates']];
+ for(const day of [...dates].sort()){
+  const date=asDate(day);
+  if(Number.isFinite(+date))periods.push([day,eventDayLabel.format(date)])
+ }
+ return sel('period','All dates',periods)+
   (eventScopes()?sel('calendar','Both calendars',[['school','School only'],['sample','Samples only']]):'')+
   sel('audience','All audiences',groups)+(rooms.length?sel('classId','All classes',rooms):'')+
   (types.length>1?sel('type','All event types',types):'')
 }
-function eventMatches(r,key,val){
- if(key==='period')return val==='upcoming'?r.date>=today():r.date<today();
+function eventMatches(r,key,val,day=today()){
+ if(key==='period')return val==='upcoming'?r.date>=day:val==='past'?r.date<day:r.date===val;
  if(key==='calendar')return eventSample(r)===(val==='sample');
  if(key==='audience')return (r.audience||'Everyone')===val;
  return r[key]===val
 }
 function eventPanel(){
- const list=db.events.filter(x=>x.date>=today()).sort(byEventDate).slice(0,3);
+ const day=today(),list=db.events.filter(x=>x.date>=day).sort(byEventDate).slice(0,3);
  return `<section class="panel campusEvents"><div class="panelhead"><h2>Upcoming events</h2>${action('tab:events','View all','','link')}</div><div class="familyDates">${list.map((e,i)=>`<button class="event" data-act="view:events:${esc(e.id)}"><span class="datebox ${['blue','purple','green'][i]}">${fmtDate(e.date,{month:'short'}).toUpperCase()}<b>${String(e.date).slice(-2)}</b></span><span><strong>${esc(e.title)}</strong><small>${esc([fmtDate(e.date,{weekday:'short'}),e.time||'All day',e.location].filter(Boolean).join(' · '))}</small><small>${esc(eventReach(e))}</small></span></button>`).join('')||'<p class="small muted">No upcoming events.</p>'}</div></section>`
 }
 function recent(){
@@ -2171,7 +2308,7 @@ function agenda(){
  ${tool('calendar','Choose a date or view all events','CalendarDays')}</div>
  <div class="week">${weekButtons}</div>
  <div class="agendaevents">${onDay.slice(0,3).map(e=>row(e)).join('')}${next.length?'<small>'+(onDay.length?'Coming up':'No events this day · Coming up')+'</small>'+next.map(e=>row(e,true)).join(''):''}${!onDay.length&&!next.length?'<div class="noagenda">No scheduled events</div>':''}</div>
- <div class="eventFoot">${action('tab:events','All events','','link')}${can('events')?action('newday:'+day,'Add event','Plus','link'):''}</div></section>`
+ <div class="eventFoot">${onDay.length>3?action('events-on:'+day,'View all '+num(onDay.length)+' on '+fmtDate(day,{day:'numeric',month:'short'}),'','link'):action('tab:events','All events','','link')}${can('events')?action('newday:'+day,'Add event','Plus','link'):''}</div></section>`
 }
 function changeDay(d){
  if(!/^\d{4}-\d{2}-\d{2}$/.test(d)||!$('.agenda'))return;
@@ -2291,9 +2428,9 @@ function directoryColumns(k){
 }
 function filtered(k){
  const {q='',filters={}}=listView,fields=directoryColumns(k);
- const rows=db[k].filter(r=>Object.entries(filters).every(([a,b])=>!b||(k==='events'?eventMatches(r,a,b):r[a]===b))&&(!q||fields.map(f=>valueOf(k,r,f)).join(' ').toLowerCase().includes(q.trim().toLowerCase())));
+ const d=k==='events'?today():null,criteria=Object.entries(filters),search=q.trim().toLowerCase();
+ const rows=db[k].filter(r=>criteria.every(([a,b])=>!b||(k==='events'?eventMatches(r,a,b,d):r[a]===b))&&(!search||fields.map(f=>valueOf(k,r,f)).join(' ').toLowerCase().includes(search)));
  if(k==='events'){
-  const d=today();
   return rows.sort((a,b)=>a.date<d?(b.date<d?-byEventDate(a,b):1):b.date<d?-1:byEventDate(a,b))
  }
  if(['classes','teachers','dorms','routes'].includes(k))return rows.sort((a,b)=>(a.name||'').localeCompare(b.name,'en',{numeric:true}));
@@ -2736,25 +2873,25 @@ const PhoneAlerts = (() => {
        if(current())update('blocked');
        return
      }
-     const cfg=await Cloud.schoolService('push-config',sub?{endpoint:sub.endpoint}:{});
+     // A new or opted-out device needs no server round trip until the member opts in.
+     if(!sub){update('off');return}
+     const cfg=await Cloud.schoolService('push-config',{endpoint:sub.endpoint});
      if(!current())return;
      key=publicBytes(cfg.publicKey);
-     if(sub){
-       const currentKey=sub.options?.applicationServerKey;
-       const sameKey=!currentKey||(currentKey.byteLength===key.length&&new Uint8Array(currentKey).every((v,i)=>v===key[i]));
-       if(cfg.active===true&&sameKey&&window.Notification.permission==='granted'&&(!sub.expirationTime||sub.expirationTime>Date.now())){
-         update('on');return
-       }
-       // A new login must opt in separately, even when OS permission is already granted.
-       await clearDevice(sub,cfg.active===true);
+     const currentKey=sub.options?.applicationServerKey;
+     const sameKey=!currentKey||(currentKey.byteLength===key.length&&new Uint8Array(currentKey).every((v,i)=>v===key[i]));
+     if(cfg.active===true&&sameKey&&window.Notification.permission==='granted'&&(!sub.expirationTime||sub.expirationTime>Date.now())){
+       update('on');return
      }
+     // A new login must opt in separately, even when OS permission is already granted.
+     await clearDevice(sub,cfg.active===true);
      if(current())update('off')
    }catch{
      if(current())update('error')
    }
  }
  async function enable(){
-   if(!user||state!=='off'||!reg||!key||!sees('notices'))return;
+   if(!user||state!=='off'||!reg||!sees('notices'))return;
    if(navigator.onLine===false){toast('Reconnect to turn on phone alerts.');return}
    const who=user, check=++job, current=()=>sameUser(who)&&check===job;
    let sub;
@@ -2768,6 +2905,11 @@ const PhoneAlerts = (() => {
        update(grant==='denied'?'blocked':'off');
        toast(grant==='denied'?'Allow notifications in phone settings to continue.':'Phone alerts remain off.');
        return
+     }
+     if(!key){
+       const config=await Cloud.schoolService('push-config',{});
+       if(!current())return;
+       key=publicBytes(config.publicKey)
      }
      sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
      if(!current()){await sub.unsubscribe();return}
@@ -2834,7 +2976,15 @@ const PhoneAlerts = (() => {
  }
  if(typeof navigator!=='undefined'&&navigator.serviceWorker?.addEventListener){
    navigator.serviceWorker.addEventListener('message',event=>{
-     if(!event.source||event.source!==navigator.serviceWorker.controller||event.data?.type!=='angeda-open-notices')return;
+     if(!event.source||event.source!==navigator.serviceWorker.controller)return;
+     if(event.data?.type==='angeda-notice-arrived'){
+       if(user&&mode==='cloud'&&sees('notices')&&!enforceIdle()){
+         pending=true;
+         update(state,detail)
+       }
+       return
+     }
+     if(event.data?.type!=='angeda-open-notices')return;
      pending=true;
      if(!user){if(typeof ending!=='undefined'&&ending)resumeNotice();toast('Sign in to open the noticeboard.');return}
      if(enforceIdle())return;
@@ -2865,39 +3015,49 @@ const PhoneAlerts = (() => {
  function review(id){
    const r=byId('notices',id);
    if(sending||!sendButton(r))return;
-   const who=user, revision=r._rev;
-   modal('Send phone alert?',`<div class="stack" id="phoneReview">
-     <div class="phoneSummary">${chip('Bell','purple')}<div><strong>${esc(r.title)}</strong><p>${esc(noticeScope(r))}</p></div></div>
-     <p>Only people in this group who enabled alerts will receive one. Their lock screens show a general alert. They must open the app to read the notice.</p>
-     <p class="explain">Phones that are offline can receive this alert when they reconnect within three days, subject to their notification settings.</p>
-     <p class="small muted" role="status"></p>
-     <div class="actions">${action('close','Cancel')}<button class="btn primary" type="button" id="confirmPhoneAlert">${icon('Bell')}Send now</button></div></div>`);
-   const box=$('#phoneReview'),confirm=$('#confirmPhoneAlert'),status=box.querySelector('[role="status"]');
-   const live=()=>who===user&&box.isConnected&&$('#dialog').open&&maySend();
-   confirm.onclick=async()=>{
-     if(sending||!live())return;
-     if(byId('notices',id)?._rev!==revision){status.textContent='Refresh and review the latest notice before sending.';return}
-     if(navigator.onLine===false){status.textContent='Reconnect before sending.';return}
-     sending=true;confirm.disabled=true;status.textContent='Sending alerts…';
-     try{
-       const out=await Cloud.schoolService('send-notice',{id,revision});
-       if(!live())return;
-       const counts=['sent','failed','expired','queued','total'];
-       if(!counts.every(k=>Number.isSafeInteger(out?.[k])&&out[k]>=0))throw Error('Unable to verify the result.');
-       const summary=out.duplicate?'An alert was already requested for this version of the notice.':
-         !out.total?'No devices in this group have alerts enabled. The notice is still available in the app.':
-         'Your notice is on the noticeboard. Phone delivery depends on each device’s connection and notification settings.';
-       modal('Phone alerts',`<div class="stack"><p role="status">${esc(summary)}</p>
-         ${out.total?facts([['Eligible devices',num(out.total)],['Accepted by push services',num(out.sent)],['Queued',num(out.queued)],['Expired subscriptions',num(out.expired)],['Failed',num(out.failed)]]):''}
-         ${out.failed||out.queued?'<p class="explain">If devices remain queued or failed, open this notice again later and retry. The system skips subscriptions already accepted by the push service.</p>':''}
-         <div class="actions">${action('close','Done','Check','btn primary')}</div></div>`)
-     }catch(e){
-       if(live()){
-         status.textContent=e.message||'Could not verify delivery. Refresh the noticeboard before trying again.';
-         confirm.disabled=false
-       }
-     }finally{sending=false}
+   const who=user,revision=r._rev;
+   function draw(out,checking=false){
+     const summary=!out?'Only people in this group who enabled alerts are eligible. The lock screen shows a general alert.':
+       out.duplicate?'An alert was already requested for this version of the notice.':
+       !out.total?(checking?'No delivery records for this version of the notice.':'No devices in this group have alerts enabled. The notice is still available in the app.'):
+       'The counts below show push service responses. They cannot confirm that someone read the notice.';
+     const retry=out&&(out.failed||out.queued);
+     modal(out?'Phone alerts':'Send phone alert?',`<div class="stack" id="phoneReview">
+       <div class="phoneSummary">${chip('Bell','purple')}<div><strong>${esc(r.title)}</strong><p>${esc(noticeScope(r))}</p></div></div>
+       <p>${esc(summary)}</p>
+       ${out?.total?facts([['Eligible devices',num(out.total)],['Accepted by push services',num(out.sent)],['Queued',num(out.queued)],['Expired subscriptions',num(out.expired)],['Failed',num(out.failed)]]):''}
+       ${!out?'<p class="explain">Phones that are offline can receive this alert when they reconnect within three days, subject to their notification settings.</p>':''}
+       ${retry?'<p class="explain">Check delivery again in two minutes. A retry includes pending alerts and newly enabled devices in this group. It skips alerts already accepted for this version in the last 45 days.</p>':''}
+       <p class="small muted" role="status"></p>
+       <div class="actions">${action('close',out?'Done':'Cancel')}
+       <button class="btn" type="button" id="checkPhoneAlert">${icon('RefreshCw')}Check delivery</button>
+       ${!out||retry||checking&&!out.total?'<button class="btn primary" type="button" id="confirmPhoneAlert">'+icon('Bell')+(retry?'Retry alerts':'Send now')+'</button>':''}</div></div>`);
+     const box=$('#phoneReview'),confirm=$('#confirmPhoneAlert'),refresh=$('#checkPhoneAlert'),status=box.querySelector('[role="status"]');
+     const live=()=>who===user&&box.isConnected&&$('#dialog').open&&maySend();
+     async function request(check){
+       if(sending||!live())return;
+       if(byId('notices',id)?._rev!==revision){status.textContent='Refresh the noticeboard and review the latest notice.';return}
+       if(navigator.onLine===false){status.textContent='Reconnect and try again.';return}
+       sending=true;refresh.disabled=true;if(confirm)confirm.disabled=true;
+       status.textContent=check?'Checking delivery…':'Sending alerts…';
+       try{
+         const updated=await Cloud.schoolService(check?'notice-status':'send-notice',{id,revision});
+         if(!live())return;
+         const counts=['sent','failed','expired','queued','total'];
+         if(!counts.every(k=>Number.isSafeInteger(updated?.[k])&&updated[k]>=0)||
+            updated.total!==updated.sent+updated.failed+updated.expired+updated.queued)throw Error('Unable to verify delivery counts.');
+         draw(updated,check)
+       }catch(e){
+         if(live()){
+           status.textContent=e.message||'Could not verify delivery. Check delivery before trying again.';
+           refresh.disabled=false;if(confirm)confirm.disabled=false
+         }
+       }finally{sending=false}
+     }
+     refresh.onclick=()=>request(true);
+     if(confirm)confirm.onclick=()=>request(false)
    }
+   draw()
  }
  return Object.freeze({controls,prompt,onLogin,signOut,openBoard,enable,disable,inspect,review,sendButton,scopeChoices,
    scope:(fd,old)=>old?sampleNotice(old):canManageSamples()&&includeSamples&&fd.get('sampleNotice')==='sample',
@@ -3481,11 +3641,16 @@ async function memberPanel() {
         '<p class="muted small">Use the verified email shown under Authentication → Users in Supabase. This preserves the existing password.</p>'));
     const form=find('form'), role=form.elements.role;
     const checked = key => [...form.querySelectorAll('input[name="'+key+'"]:checked')].map(el=>el.value);
-    function subjects(selected) {
+    function subjects(selected,initial=false) {
       const chosen=checked('classes');
-      const options=[...new Set(db.classes.filter(c=>!sampleRow(c)&&chosen.includes(c.id)).flatMap(c=>String(c.subjects||'').split(',').map(s=>s.trim()).filter(Boolean)))].sort();
-      find('#memberSubjects').innerHTML=options.length?group('Subjects',check('subjects','*','All current and future subjects',selected.includes('*'))+
-        options.map(s=>check('subjects',s,s,selected.includes(s))).join('')):'<p class="muted small">Select a class to choose subjects.</p>';
+      const boxes=db.classes.filter(c=>!sampleRow(c)&&chosen.includes(c.id)).map(c=>{
+        const options=[...new Set(String(c.subjects||'').split(',').map(t=>t.trim()).filter(t=>t&&t!=='*'))].sort();
+        return group('Subjects · '+esc(c.name),options.map(t=>{
+          const key='@'+c.id+'/'+t;
+          return check('subjects',key,t,selected.includes(key)||(initial&&chosen.length===1&&selected.includes(t)));
+        }).join('')||'<p class="muted">No subjects in this class yet.</p>');
+      });
+      find('#memberSubjects').innerHTML=boxes.join('')||'<p class="muted small">Select a class to choose subjects.</p>';
     }
     function links() {
       const kind=role.value;
@@ -3501,8 +3666,8 @@ async function memberPanel() {
       const box=find('#memberLinks');
       if(kind==='teacher') {
         box.innerHTML=group('Assigned classes',db.classes.filter(c=>!sampleRow(c)).map(c=>check('classes',c.id,c.name,v.classIds?.includes(c.id))).join('')||'<p>Create a class first.</p>')+
-          '<div id="memberSubjects"></div><p class="small muted">Selected subjects apply across the chosen classes. Leave subjects empty for attendance only.</p>';
-        subjects(v.subjects||[]);
+          '<div id="memberSubjects"></div><p class="small muted">Select the subjects this teacher marks in each class. Leaving them blank prevents mark entry. To enable report printing, match the teacher’s account email in the staff directory and assign that staff member as class teacher in Classes.</p>';
+        subjects(v.subjects||[],true);
       } else if(kind==='parent'||kind==='learner') {
         box.innerHTML='<p class="muted">'+(kind==='learner'?'Choose this learner’s own record. They will sign in with the student ID on that record and their password.':'Verify each guardian relationship before granting access.')+'</p>'+
           '<input type="search" id="memberStudentSearch" placeholder="Find a student or admission number" aria-label="Find student">'+
@@ -3513,9 +3678,6 @@ async function memberPanel() {
     form.onchange=e=>{
       if(e.target===role)links();
       if(e.target.name==='classes')subjects(checked('subjects'));
-      if(e.target.name==='subjects'&&e.target.checked)form.querySelectorAll('input[name=subjects]').forEach(el=>{
-        if(el!==e.target&&(el.value==='*'||e.target.value==='*'))el.checked=false;
-      });
     };
     form.oninput=e=>{
       if(e.target.id==='memberStudentSearch')form.querySelectorAll('input[name=students]').forEach(el=>{
@@ -3527,6 +3689,10 @@ async function memberPanel() {
       e.preventDefault(); e.stopPropagation();
       const body={...(record?reference(record):{}),email:form.elements.email.value.trim(),name:form.elements.namedItem('name').value.trim(),
         role:role.value,classIds:checked('classes'),subjects:checked('subjects'),studentIds:checked('students'),requireMfa:form.elements.mfa.checked};
+      if(body.role==='teacher'&&body.classIds.length===1){
+        const prefix='@'+body.classIds[0]+'/';
+        body.subjects=body.subjects.map(v=>v.startsWith(prefix)&&!v.slice(prefix.length).startsWith('@')?v.slice(prefix.length):v);
+      }
       if(!body.name)return toast('Enter a display name.');
       if(!record&&members.some(r=>r.email?.toLowerCase()===body.email.toLowerCase()))return toast('Choose Manage on the existing account.');
       if(body.role==='teacher'&&!body.classIds.length)return toast('Select at least one assigned class.');
@@ -3552,7 +3718,10 @@ async function memberPanel() {
       ]:[]),
       ...(v.role==='teacher'?[
         ['Classes',v.classIds.map(id=>byId('classes',id)?.name||id).join(', ')],
-        ['Subjects',v.subjects.includes('*')?'All current and future subjects':v.subjects.join(', ')||'Attendance only']
+        ['Subjects',v.subjects.map(item=>{
+          const i=item.indexOf('/');
+          return item.startsWith('@')&&i>1?(byId('classes',item.slice(1,i))?.name||'Class')+' · '+item.slice(i+1):item;
+        }).join(', ')||'No mark entry']
       ]:[]),
       ...(['parent','learner'].includes(v.role)?[['Students',v.studentIds.map(id=>{
         const s=byId('students',id);return s?studentLabel(s):id;
@@ -3679,7 +3848,7 @@ function logOut(message=''){
  ending=true;
  const wasCloud=mode==='cloud';mode='';db=blank();loadedRows=null;includeSamples=true;user=null;rights=[];readable=[];listView={};chartDay='';seenNotices=[];routeParams={};route='home';
  closeModal();closeMenu();for(const d of document.querySelectorAll('dialog[open]'))d.close('cancel');
- $('#print').replaceChildren();$('#toast').hidden=true;$('#toast').textContent='';document.body.classList.remove('shown','collapsed','saving');
+ $('#print').replaceChildren();$('#toast').hidden=true;$('#toast').textContent='';document.body.classList.remove('shown','collapsed','saving','school-open');
  $('#app').className='atgate';$('#app').innerHTML='<main class="empty">Signing out…</main>';document.title='Angeda Stars';
  if(wasCloud)PhoneAlerts.signOut(!message).then(()=>Cloud.logout()).finally(()=>{try{sessionStorage.setItem(exitKey(),message==='Signed out after 20 minutes of inactivity.'?'idle':'out')}catch{}location.reload()});
  else {ending=false;loginScreen(message)}
@@ -3727,6 +3896,7 @@ async function dispatch(code){
  case 'push-send':PhoneAlerts.review([a,b].filter(Boolean).join(':'));break;
  case 'calendar':calendarMenu();break;
  case 'day':if($('#dialog').open)closeModal();changeDay(a);break;
+ case 'events-on':if(sees('events')&&db.events.some(e=>e.date===a))go('comms',{tab:'events',filters:{period:a}});break;
  case 'newday':editRecord('events','',{date:a});break;
  case 'sidebar':document.body.classList.toggle(matchMedia('(max-width:960px)').matches?'shown':'collapsed');break;
  case 'close':closeModal();break;
@@ -3779,7 +3949,7 @@ async function dispatch(code){
  case 'privacy':case 'cookies':policy(cmd);break;
  case 'secure':{
    confirmDo('Two-step verification','Have your authenticator ready. Once enabled, a six-digit code will be required at sign-in. Keep your setup key private and store a recovery copy securely.',async()=>{
-     closeModal();const who=user;try{const status=await Cloud.enroll();if(who===user)toast(status)}catch(e){if(who===user)toast(e.message)}
+     closeModal();const who=user;try{const status=await Cloud.enroll();if(who===user){user.passwordOnly=false;$('#mfaReminder')?.remove();toast(status)}}catch(e){if(who===user)toast(e.message)}
    },'Continue');break
  }
 
@@ -3843,7 +4013,7 @@ function watchPortalUpdates(){
 }
 async function init(){
  let framed=false;
- try{framed=window.top!==window.self&&window.top.location.origin!==location.origin}catch{framed=true}
+ try{framed=window.top!==window.self}catch{framed=true}
  if(framed){
    $('#app').innerHTML='<main class="empty">For account safety, open the school portal in its own window. <a class="btn primary" href="./" target="_blank" rel="noopener noreferrer">Open Angeda Stars</a></main>';return
  }
