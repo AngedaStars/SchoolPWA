@@ -76,7 +76,7 @@ for(const name of ['app.css','app.js']){
   assert(html.includes(name+'?v='+version+'"'),'Stale version for '+name+'. Run node tools/refresh-assets.cjs');
 }
 assert(!/\/auth\/v1\/signup|activate (?:your )?account|data-register|Cloud\.register\(/i.test(js+html),'Public registration must be absent');
-assert(js.includes('/auth/v1/token?grant_type=password'),'Password sign-in is missing');
+assert(js.includes('autocomplete="current-password"'),'Password input is missing');
 const frontVersion=createHash('sha256').update(files.get('front.webp')).digest('hex').slice(0,12);
 assert(css.includes('front.webp?v='+frontVersion+'"'),'Stale school photo version. Run node tools/refresh-assets.cjs');
 assert(html.includes("form-action 'none'"),'The form security policy is missing');
@@ -115,3 +115,10 @@ for(const name of ['app.js','app.css','index.html','sw.js','app.webmanifest','_h
 const build=createHash('sha256').update(html+files.get('app.webmanifest').toString()).digest('hex').slice(0,16);
 assert(String(files.get('sw.js')).startsWith('// Build '+build+'.'),'Refresh the service worker version with tools/refresh-assets.cjs');
 console.log('PASS release versions and Supabase references');
+
+// Keep sign-in decisions on the server, including when a member enters an email.
+const username=js.match(/<input\b[^>]*\bautocomplete="username"[^>]*>/)?.[0];
+assert(username && attr(username,'type')==='text', 'The sign-in field must accept IDs, phones and emails.');
+assert(js.includes('/functions/v1/angeda-signin'), 'Missing school sign-in service.');
+assert(!/grant_type=password|angeda_signin_target|angeda_bind_learner/.test(js), 'Keep credential checks and account lookup on the school server.');
+console.log('PASS member sign-in route and username field');

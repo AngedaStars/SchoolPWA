@@ -49,6 +49,14 @@ Use **Need help? → Check connection** to test the GitHub Pages site without si
 4. Members can choose **Settings → Change password** at any time. Replace temporary passwords promptly. The app requires at least six characters for teachers and pupils and twelve for other roles. [Supabase password rules](https://supabase.com/docs/guides/auth/password-security) may require more.
 5. After checking identity, an administrator can select **Reset password** beside an eligible active account in **Manage access** or **Sample accounts**. This ends previous school sessions and disconnects the member’s phone alerts. Two-step verification stays in place. Contact the project owner for lost authenticators or administrator and director recovery.
 
+### Member sign-in
+
+Students sign in only with the student ID on their linked record and their password. An administrator can check the ID under **Students**. If the ID changes, give the student the new ID before they sign in again. Staff and parents can use their school sign-in ID, registered phone number or existing email with their usual password. Two-step verification still applies.
+
+In **Settings → Manage access**, an administrator can look up an ID and use **Sign-in details** to change it or register a phone number. Use **Sample accounts** for fictional members. Verify the number belongs to one person. Leave shared numbers blank and clear old numbers when they change. The portal accepts local Ugandan and international formats. A contact number on a school record does not automatically become a sign-in number.
+
+When creating an adult account, leave the ID blank to assign one automatically. Give the member their ID privately. An account still needs its own confirmed email for Supabase Auth. Keep the sign-in service, its private database and credentials outside this repository.
+
 The portal has no public registration form. Review [Supabase sign-up settings](https://supabase.com/docs/guides/auth/general-configuration) separately and keep email confirmation enabled. If using email recovery outside the portal, verify [email delivery](https://supabase.com/docs/guides/auth/auth-smtp) and [approved redirect URLs](https://supabase.com/docs/guides/auth/redirect-urls).
 
 ## Phone alerts

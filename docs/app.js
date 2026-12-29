@@ -188,12 +188,14 @@ const Cloud = (() => {
       let msg = result?.msg || result?.message || result?.error_description || 'The request failed. Try again.';
       if (code === 'PGRST202' || response.status === 404 && path.includes('/rest/'))
         msg = 'The school data service is unavailable. Contact the school office.';
-      else if(code==='invalid_credentials')msg='Check your email and password, then try again.';
+      else if(code==='invalid_credentials')msg='Check your sign-in details and password, then try again.';
       else if(code==='email_not_confirmed')msg='Ask the school administrator to confirm your email address before you sign in.';
       else if (code === '23505') msg = 'This entry already exists. Refresh and check for duplicates.';
       else if (response.status === 429) msg = 'Too many requests. Please wait before trying again.';
       else if (response.status === 401 && path.includes('/rest/')) msg = 'Your session has expired. Sign in again.';
       else if (response.status >= 500) msg = 'Supabase is temporarily unavailable. Refresh before trying again.';
+      if (path === '/functions/v1/angeda-signin' && response.status !== 429 && response.status < 500)
+        msg = 'Check your sign-in details and password, then try again.';
       const error = new Error(String(msg).slice(0,320));
       error.status = response.status;
       error.code = code;
@@ -397,13 +399,14 @@ const Cloud = (() => {
     async checkConnection(url,key){
       const info=await request(client(url,key),'/auth/v1/settings',null,null,'GET');
       if(!info||typeof info!=='object'||typeof info.external?.email!=='boolean')return 'The service responded, but email settings could not be confirmed.';
-      if(!info.external.email)return 'Supabase is reachable. Email sign-in is disabled. Contact the project owner.';
-      return 'Connected to Supabase. Email sign-in is enabled.';
+      if(!info.external.email)return 'Supabase is reachable. Password sign-in is disabled. Contact the project owner.';
+      return 'Connected to Supabase. Password sign-in is enabled.';
     },
-    async connect(url, key, email, password) {
+    async connect(url, key, login, password) {
       const c = client(url, key);
-      if (!String(email || '').trim() || !password) throw new Error('Enter your email and password.');
-      const auth = await request(c, '/auth/v1/token?grant_type=password', {email:String(email).trim(),password});
+      const identifier = String(login || '').trim();
+      if (!identifier || !password) throw new Error('Enter your sign-in details and password.');
+      const auth = await request(c, '/functions/v1/angeda-signin', {identifier,password});
       remember(c, auth);
       try {
         let workspace;
@@ -3045,7 +3048,7 @@ function issuePassword(root,r,create,sample,summary,back,refresh){
  if(!allowed())return;
  const call=create?'create-member':'reset-password',title=create?'Create member':'Reset password';
  const min=['teacher','learner'].includes(r.role)?6:12;
- const identify=create?'I verified this person owns the email address and checked their role and linked records.':
+ const identify=create?'I verified this person owns the email address'+(r.loginId||r.loginPhone?' and any sign-in ID or phone shown above':'')+' and checked their role and linked records.':
   'I verified the identity of the person who requested this reset and confirmed the account above.';
  root.innerHTML=`<h3>${title}</h3>${summary}
    <form class="stack issueLogin" autocomplete="off">
@@ -3105,7 +3108,8 @@ function issuePassword(root,r,create,sample,summary,back,refresh){
       result.email?.toLowerCase()!==r.email.trim().toLowerCase())throw Error();
    root.innerHTML=`<section class="panel pad stack loginReceipt">
     <h3>${create?'Member created':'Password reset'}</h3>
-    <div><strong>${esc(r.name)}</strong><p>${esc(result.email)}</p></div>
+    <div><strong>${esc(r.name)}</strong><p>${esc(result.email)}</p>${memberLoginText(create?result:r)}</div>
+    ${r.role==='learner'?'<p>Students sign in with their student ID and password. To change the ID, edit the linked student record.</p>':''}
     <p>This is the only time the school portal will show this password. Share it privately now. The member can change it anytime under Settings → Change password.</p>
     <label>Default password<input class="issuedPassword" readonly type="password" autocomplete="off" spellcheck="false" autocapitalize="none"></label>
     <div class="bar"><button type="button" class="btn revealIssued" aria-pressed="false">Show password</button><button type="button" class="btn copyIssued">Copy password</button></div>
@@ -3161,9 +3165,111 @@ function issuePassword(root,r,create,sample,summary,back,refresh){
   }
  };
 }
+function canSetMemberLogin(){
+ return mode==='cloud'&&user?.role==='admin'&&!user.isSample;
+}
+function canEditMemberLogin(r){
+ return canSetMemberLogin()&&!!r?.id&&r.role!=='learner'&&typeof r.loginRev==='string'&&
+   (r.id===user.id||!['admin','director'].includes(r.role));
+}
+function memberLoginText(r){
+ if(!canSetMemberLogin()||!r.loginId)return '';
+ if(r.role==='learner')return '<p class="small">Student ID <strong>'+esc(r.loginId)+'</strong></p>';
+ return '<p class="small">Sign-in ID <strong>'+esc(r.loginId)+'</strong></p>'+
+   (r.loginPhone?'<p class="small">Phone '+esc(r.loginPhone)+'</p>':'');
+}
+function memberMatches(r,role,query){
+ const search=query.trim().toLowerCase();
+ if(!search||[r.name,r.email,role].join(' ').toLowerCase().includes(search))return true;
+ if(!canSetMemberLogin())return false;
+ if(r.loginId?.toLowerCase().includes(search))return true;
+ if(r.role==='learner')return false;
+ const phone=search.replace(/[\s()-]/g,'').replace(/^00/,'+');
+ return !!phone&&!!r.loginPhone&&(r.loginPhone.includes(phone)||r.loginPhone.replace(/^\+?256/,'0').includes(phone));
+}
+function memberLoginFields(r,assign=false){
+ return `<div class="grid2">
+   <label>Sign-in ID${assign?' (optional)':''}<input name="loginId" ${assign?'placeholder="Assign automatically"':'required'} value="${esc(r.loginId||'')}" maxlength="40" autocomplete="off" spellcheck="false" autocapitalize="none"></label>
+   <label>Sign-in phone (optional)<input type="tel" name="loginPhone" value="${esc(r.loginPhone||'')}" maxlength="32" placeholder="07XX XXX XXX or +256…" autocomplete="off"></label>
+  </div>
+  <p class="small muted">Use a unique school ID such as STAFF-023. Only add a verified phone number used by this person alone.${assign?'':' Clear the phone field to remove phone sign-in.'}</p>
+  <p class="issueError" role="alert"></p>`;
+}
+function normalMemberPhone(value){
+ const phone=value.replace(/[\s()-]/g,'').replace(/^00/,'+');
+ if(phone.startsWith('+256'))return /^\+256[1-9]\d{8}$/.test(phone)?phone:'';
+ if(/^\+[1-9]\d{7,14}$/.test(phone))return phone;
+ if(/^0[1-9]\d{8}$/.test(phone))return '+256'+phone.slice(1);
+ if(/^[734]\d{8}$/.test(phone))return '+256'+phone;
+ if(/^256[1-9]\d{8}$/.test(phone))return '+'+phone;
+ return '';
+}
+function readMemberLogin(form,assign=false){
+ const f=form.elements,loginId=f.loginId.value.trim(),phone=f.loginPhone.value.trim();
+ const fail=(field,message)=>{form.querySelector('.issueError').textContent=message;field.focus();return null};
+ if((loginId||!assign)&&!/^[a-zA-Z0-9][a-zA-Z0-9._-]{2,39}$/.test(loginId))
+   return fail(f.loginId,'Use 3–40 letters, digits, dots, dashes or underscores. Start with a letter or digit.');
+ if(normalMemberPhone(loginId))
+   return fail(f.loginId,'This ID looks like a phone number. Add a letter prefix such as STAFF-.');
+ const loginPhone=normalMemberPhone(phone);
+ if(phone&&!loginPhone)
+   return fail(f.loginPhone,'Enter a 10-digit local phone number or include the international code starting with +.');
+ return assign&&!loginId&&!loginPhone?{}:{loginId,loginPhone};
+}
+function editMemberLogin(root,r,sample,back,refresh){
+ const owner=user,dialog=$('#dialog');
+ const current=()=>owner===user&&root.isConnected&&dialog.open&&canEditMemberLogin(r)&&(!sample||canManageSamples());
+ if(!current())return;
+ root.innerHTML=`<h3>Sign-in details</h3>
+  <div class="panel pad stack loginIdentity"><strong>${esc(r.name)}</strong><span>${esc(r.email)}</span>
+   <span class="small muted">${sample?'Sample account':'School account'} · ${esc(r.role)}</span></div>
+  <form class="stack issueLogin" autocomplete="off">
+   <p class="explain">Changes apply at the next sign-in. The password, email and two-step verification stay the same.</p>
+   ${memberLoginFields(r)}
+   <label class="identityCheck"><input type="checkbox" name="identity" required>I checked this person’s identity and verified that the ID and any phone number entered belong to them.</label>
+   <div class="actions"><button type="button" class="btn goBack">Cancel</button><button type="submit" class="btn primary">Save sign-in details</button></div>
+  </form>`;
+ dialog.scrollTop=0;
+ const form=root.querySelector('form'),err=form.querySelector('.issueError'),cancel=form.querySelector('.goBack');
+ const connected=()=>current()&&form.isConnected;
+ let busy=false,stale=false;
+ form.elements.loginId.focus();
+ cancel.onclick=()=>{if(connected()&&!busy)(stale?refresh:back)()};
+ form.oninput=e=>{
+  if(e.target!==form.elements.identity){form.elements.identity.checked=false;err.textContent=''}
+ };
+ form.onsubmit=async e=>{
+  e.preventDefault();e.stopPropagation();
+  if(!connected()||busy||stale||!form.elements.identity.checked)return;
+  const details=readMemberLogin(form);
+  if(!details)return;
+  busy=true;
+  form.setAttribute('aria-busy','true');
+  const controls=[...form.elements];
+  controls.forEach(c=>c.disabled=true);
+  err.textContent='';
+  try{
+   const result=await Cloud.members('signin',{id:r.id,loginRev:r.loginRev,...details,sample});
+   if(!connected())return;
+   if(!result?.ok||!result.loginId||typeof result.loginRev!=='string')throw Error();
+   toast('Sign-in details saved.');
+   await refresh();
+  }catch(error){
+   if(!connected())return;
+   form.elements.identity.checked=false;
+   stale=error.status!==400;
+   err.textContent=[400,409].includes(error.status)&&error.message?error.message:'Could not confirm the change. Refresh the accounts before trying again.';
+   if(stale)cancel.textContent='Refresh accounts';
+  }finally{
+   busy=false;
+   form.removeAttribute('aria-busy');
+   controls.forEach(c=>c.disabled=stale&&c!==cancel);
+  }
+ };
+}
 function resetMemberPassword(root,row,sample,back,refresh){
  if(!mayIssuePassword(row))return;
- const details='<div class="panel pad stack loginIdentity"><strong>'+esc(row.name)+'</strong><span>'+esc(row.email)+'</span><span class="small muted">'+
+ const details='<div class="panel pad stack loginIdentity"><strong>'+esc(row.name)+'</strong><span>'+esc(row.email)+'</span>'+memberLoginText(row)+'<span class="small muted">'+
    (sample?'Sample account':'School account')+' · '+esc(row.role==='learner'?'Student':row.role)+'</span></div>';
  issuePassword(root,row,false,sample,details,back,refresh);
 }
@@ -3174,7 +3280,7 @@ async function samplePanel(){
  const root=$('#sampleDirectory');
  const current=()=>root.isConnected&&$('#dialog')?.open&&owner===user&&canManageSamples();
  const groups=[['learner','Students'],['teacher','Teachers'],['parent','Parents']];
- let rows=[],waiting=false,pending=null;
+ let rows=[],waiting=false,pending=null,query='';
  const retry='<div><button type="button" class="btn" data-sample="refresh">Refresh accounts</button></div>';
  function directory(){
    const card=r=>{
@@ -3182,21 +3288,29 @@ async function samplePanel(){
      const children=r.role==='parent'?'<span>Linked students · '+esc(r.children.join(', ')||'None')+'</span>':'';
      const classes=r.classes.length?'<span>'+esc(r.classes.join(', '))+'</span>':'';
      return `<article class="sampleRow">
-       <div><strong>${esc(r.name)}</strong><span class="muted">${esc(r.email)}</span></div>
+       <div><strong>${esc(r.name)}</strong><span class="muted">${esc(r.email)}</span>${memberLoginText(r)}</div>
        <div>${children}${classes}</div>
-       <div class="sampleTools">${r.enabled?badge('Enabled'):badge('Disabled','amber')}
+       <div class="sampleTools" style="max-width:252px">${r.enabled?badge('Enabled'):badge('Disabled','amber')}
+         ${canEditMemberLogin(r)?'<button class="btn small" type="button" data-sample="signin" data-pos="'+rows.indexOf(r)+'">Sign-in details</button>':''}
          ${mayIssuePassword(r)?'<button class="btn small" type="button" data-sample="reset" data-pos="'+rows.indexOf(r)+'">Reset password</button>':''}
          <button class="btn small" type="button" data-sample="review" data-pos="${rows.indexOf(r)}" aria-label="${label} access for ${esc(r.name)}">${label}</button>
        </div></article>`;
    };
    root.innerHTML=`<div class="bar between"><span class="small muted">${rows.filter(r=>r.enabled).length} of ${rows.length} enabled</span>
       <button type="button" class="btn small" data-sample="refresh">Refresh</button></div>
-      <p class="explain">These logins only open fictional records. School registers and counts include samples until you choose Hide samples. School finances always exclude them.</p>`+
-     groups.map(([key,title])=>{
-       const group=rows.filter(r=>r.role===key).sort((a,b)=>a.name.localeCompare(b.name));
-       return group.length?`<section><h3>${title} · ${group.length}</h3>${group.map(card).join('')}</section>`:'';
-     }).join('')+(rows.length?'':'<p class="empty">No sample accounts available.</p>')+
+      <p class="explain">These logins only open fictional records. School registers and counts include samples until you choose Hide samples. School finances always exclude them.</p>
+      <input type="search" id="sampleSearch" aria-label="Find sample account" placeholder="Search by name, email${canSetMemberLogin()?', ID, phone':''} or role" value="${esc(query)}">
+      <div id="sampleList"></div>`+
      (user.role==='admin'&&rows.length?'<section class="sampleCleanup"><h3>Finished testing?</h3><p>Remove the fictional records and end their school access.</p><button type="button" class="btn danger" data-sample="remove">Remove samples</button></section>':'');
+   function draw(){
+     pending=null;
+     root.querySelector('#sampleList').innerHTML=groups.map(([key,title])=>{
+       const group=rows.filter(r=>r.role===key&&memberMatches(r,title,query)).sort((a,b)=>a.name.localeCompare(b.name));
+       return group.length?`<section><h3>${title} · ${group.length}</h3>${group.map(card).join('')}</section>`:'';
+     }).join('')||'<p class="empty">'+(rows.length?'No accounts match your search.':'No sample accounts available.')+'</p>';
+   }
+   root.querySelector('#sampleSearch').oninput=e=>{if(!waiting&&current()){query=e.target.value;draw()}};
+   draw();
  }
  async function requestList(change){
    if(waiting||!current())return;
@@ -3231,6 +3345,10 @@ async function samplePanel(){
    if(!button||waiting||!current()||!root.contains(button))return;
    switch(button.dataset.sample){
      case 'refresh':return requestList();
+     case 'signin':{
+       pending=null;
+       return editMemberLogin(root,rows[Number(button.dataset.pos)],true,directory,()=>{query='';return requestList()});
+     }
      case 'reset':{
        const row=rows[Number(button.dataset.pos)];
        if(mayIssuePassword(row)){pending=null;resetMemberPassword(root,row,true,directory,()=>requestList());$('#dialog').scrollTop=0}
@@ -3327,19 +3445,20 @@ async function memberPanel() {
     display('<div class="bar between"><h3>'+members.length+' school account'+(members.length===1?'':'s')+'</h3><div class="bar">'+
       button('refresh','Refresh','small')+button('new','Grant access',self.role==='admin'?'small':'primary')+
       (self.role==='admin'?button('create','Create member','primary'):'')+'</div></div>'+
-      '<input type="search" id="memberSearch" aria-label="Find account" placeholder="Search by name, email or role" value="'+esc(query)+'">'+
+      '<input type="search" id="memberSearch" aria-label="Find account" placeholder="Search by name, email'+(canSetMemberLogin()?', ID, phone':'')+' or role" value="'+esc(query)+'">'+
       '<div id="memberList"></div><p class="muted small">'+(self.role==='admin'?'Use Create member for a new login and default password. ':'')+'Use Grant access for an existing, confirmed Supabase account. This is required for administrators and executive directors. Changing school access leaves the sign-in account intact.</p>');
     drawRows();
   }
   function drawRows() {
     const rows=members.map((r,i)=>{
-      if(query && ![r.name,r.email,roles[r.role]].join(' ').toLowerCase().includes(query.trim().toLowerCase()))return '';
+      if(!memberMatches(r,roles[r.role],query))return '';
       const status=r.blocked?badge('Auth blocked','red'):r.enabled?badge('Active'):badge('Suspended','amber');
       const verification=r.enrolled?'Authenticator verified':r.requireMfa?'Authenticator required':'Password sign-in';
       return '<div class="bar between" style="padding:14px 0;border-bottom:1px solid var(--line)"><div style="min-width:0;overflow-wrap:anywhere;flex:1 1 200px">'+
-        '<strong>'+esc(r.name)+'</strong> '+(r.id===self.id?badge('You','blue'):'')+'<p class="muted small">'+esc(r.email)+'</p></div>'+
-        '<div style="flex:1 1 170px"><strong>'+esc(roles[r.role]||r.role)+'</strong><p class="muted small">'+verification+'</p></div>'+
-        '<div class="bar">'+status+(r.id===self.id?'':button('edit','Manage','small',i))+(mayIssuePassword(r)?button('reset','Reset password','small',i):'')+'</div></div>';
+        '<strong>'+esc(r.name)+'</strong> '+(r.id===self.id?badge('You','blue'):'')+'<p class="muted small">'+esc(r.email)+'</p>'+memberLoginText(r)+'</div>'+
+        '<div style="flex:1 1 165px"><strong>'+esc(roles[r.role]||r.role)+'</strong><p class="muted small">'+verification+'</p>'+status+'</div>'+
+        '<div class="bar" style="flex:1 1 255px;gap:8px">'+(r.id===self.id?'':button('edit','Manage','small',i))+
+        (canEditMemberLogin(r)?button('signin','Sign-in details','small',i):'')+(mayIssuePassword(r)?button('reset','Reset password','small',i):'')+'</div></div>';
     }).join('');
     find('#memberList').innerHTML=rows||'<div class="empty">No accounts match your search.</div>';
   }
@@ -3352,6 +3471,7 @@ async function memberPanel() {
       '<form class="stack" autocomplete="off"><div class="grid2"><label>'+(creating?'Member email':'Confirmed email')+'<input type="email" required name="email" maxlength="320" value="'+esc(v.email)+'"'+(record?' readonly':'')+'></label>'+
       '<label>Display name<input name="name" required maxlength="100" value="'+esc(v.name)+'"></label></div>'+
       '<label>School role<select required name="role"><option value="">Choose a role</option>'+options+'</select></label>'+
+      (!record&&canSetMemberLogin()?'<div id="memberLogin"></div>':'')+
       '<div class="stack" id="memberLinks"></div><div id="memberFactor"></div>'+
       (record&&!record.enabled?'<p class="muted">Saving changes keeps this account suspended until you restore it.</p>':'')+
       '<div class="actions">'+button('list','Cancel')+'<button type="submit" class="btn primary">Review access</button></div></form>'+
@@ -3370,6 +3490,11 @@ async function memberPanel() {
     function links() {
       const kind=role.value;
       const force=privileged(kind);
+      const login=find('#memberLogin');
+      if(login){
+        if(!kind||kind==='learner')login.replaceChildren();
+        else if(!login.firstChild)login.innerHTML='<div class="stack">'+memberLoginFields(v,true)+'</div>';
+      }
       find('#memberFactor').innerHTML=check('mfa','yes','Require an authenticator code',force||v.requireMfa)+
         '<p class="muted small">'+(force?'Administrators and directors need an authenticator.':record?.enrolled?'An enrolled authenticator remains active in Supabase.':'When required, the user sets up their authenticator at sign-in.')+'</p>';
       form.elements.mfa.disabled=force;
@@ -3379,7 +3504,7 @@ async function memberPanel() {
           '<div id="memberSubjects"></div><p class="small muted">Selected subjects apply across the chosen classes. Leave subjects empty for attendance only.</p>';
         subjects(v.subjects||[]);
       } else if(kind==='parent'||kind==='learner') {
-        box.innerHTML='<p class="muted">'+(kind==='learner'?'Choose this learner’s own record.':'Verify each guardian relationship before granting access.')+'</p>'+
+        box.innerHTML='<p class="muted">'+(kind==='learner'?'Choose this learner’s own record. They will sign in with the student ID on that record and their password.':'Verify each guardian relationship before granting access.')+'</p>'+
           '<input type="search" id="memberStudentSearch" placeholder="Find a student or admission number" aria-label="Find student">'+
           group('Linked students',db.students.filter(s=>!sampleRow(s)).sort(byName).map(s=>check('students',s.id,studentLabel(s),v.studentIds?.includes(s.id),kind==='learner'?'radio':'checkbox')).join('')||'<p>Register a student first.</p>');
       } else box.innerHTML=force?'<p class="muted">This role can manage accounts and access confidential school, clinic and payroll records.</p>':'';
@@ -3406,6 +3531,11 @@ async function memberPanel() {
       if(!record&&members.some(r=>r.email?.toLowerCase()===body.email.toLowerCase()))return toast('Choose Manage on the existing account.');
       if(body.role==='teacher'&&!body.classIds.length)return toast('Select at least one assigned class.');
       if(['parent','learner'].includes(body.role)&&!body.studentIds.length)return toast('Select a student to link.');
+      if(!record&&body.role!=='learner'&&canSetMemberLogin()){
+        const login=readMemberLogin(form,true);
+        if(!login)return;
+        Object.assign(body,login);
+      }
       review(record?'update':creating?'create':'grant',body);
     };
   }
@@ -3414,6 +3544,12 @@ async function memberPanel() {
     const v=body.role?body:draft;
     const details=[
       ['Email',v.email],['Name',v.name],['Role',roles[v.role]],
+      ...(['create','grant','update'].includes(action)&&v.role==='learner'?[
+        ['Student sign-in','Student ID '+(byId('students',v.studentIds[0])?.code||'on the linked record')+' and password']
+      ]:[]),
+      ...(['create','grant'].includes(action)&&v.role!=='learner'&&canSetMemberLogin()?[
+        ['Sign-in ID',v.loginId||'Assigned automatically'],['Sign-in phone',v.loginPhone||'None']
+      ]:[]),
       ...(v.role==='teacher'?[
         ['Classes',v.classIds.map(id=>byId('classes',id)?.name||id).join(', ')],
         ['Subjects',v.subjects.includes('*')?'All current and future subjects':v.subjects.join(', ')||'Attendance only']
@@ -3437,7 +3573,8 @@ async function memberPanel() {
     }[action];
     display('<h3>'+esc(names[action])+'</h3><p>'+esc(text)+'</p><div class="panel pad stack">'+
       details.map(([k,val])=>'<div class="bar between"><span class="muted small">'+esc(k)+'</span><strong style="overflow-wrap:anywhere">'+esc(val)+'</strong></div>').join('')+
-      '</div><p role="alert" data-member-error style="color:var(--red)"></p><div class="actions">'+button('back','Back')+
+      '</div>'+(action==='grant'&&(v.loginId||v.loginPhone)?check('ownership','yes','I verified that the sign-in ID and any phone number entered belong to this person.',false):'')+
+      '<p role="alert" data-member-error style="color:var(--red)"></p><div class="actions">'+button('back','Back')+
       button('confirm',names[action],['suspend','revoke'].includes(action)?'danger':'primary')+'</div>');
   }
   root.oninput=e=>{if(e.target.id==='memberSearch'){query=e.target.value;drawRows();}};
@@ -3449,10 +3586,17 @@ async function memberPanel() {
     if(key==='list')return list();
     if(key==='new')return edit(null);
     if(key==='create'&&self.role==='admin')return edit(null,null,true);
+    if(key==='signin')return editMemberLogin(root,members[Number(b.dataset.pos)],false,list,()=>{query='';return send('list')});
     if(key==='reset')return resetMemberPassword(root,members[Number(b.dataset.pos)],false,list,()=>send('list'));
     if(key==='edit')return edit(members[Number(b.dataset.pos)]);
     if(key==='back'&&pending)return edit(draft,pending.body.role?pending.body:draft);
-    if(key==='confirm'&&pending)return send(pending.action,pending.body);
+    if(key==='confirm'&&pending){
+      if(pending.action==='grant'&&(pending.body.loginId||pending.body.loginPhone)&&!find('[name=ownership]')?.checked){
+        find('[data-member-error]').textContent='Verify the sign-in details before granting access.';
+        return find('[name=ownership]')?.focus();
+      }
+      return send(pending.action,pending.body);
+    }
     if(draft&&['suspend','restore','revoke'].includes(key))review(key,reference(draft));
   };
   return send('list');
@@ -3466,7 +3610,8 @@ function policy(which){
  <h3>What we collect and why</h3>
  <p>We use names, school numbers, dates of birth, photographs and family contacts for enrolment, identification and communication. Class lists, attendance, assignments, assessments, behaviour records and reports support teaching and pupil welfare.</p>
  <p>The school may record meals, boarding, transport and clinic visits for care and safety. Fees, payments, bursaries, staff records, salaries and accounts support school administration. Sign-in details, account roles and activity history help us control access, check changes and investigate problems.</p>
- <h3>Member passwords and phone alerts</h3>
+ <h3>Sign-in details and phone alerts</h3>
+ <p>The school stores student IDs, staff and parent sign-in IDs and optional registered phone numbers for adults in Supabase. These identify your account when you enter your password. A contact number on a student record does not enable phone sign-in. Tell the school if your number changes. To limit repeated attempts, the sign-in service keeps temporary counters using hashed identifiers and network addresses.</p>
  <p>After checking a member’s identity, an administrator can issue a new password. The administrator sees it once for private handover. Existing passwords cannot be retrieved. You can change yours in Settings. An administrator reset ends prior school sessions and disconnects alerts on your devices. Two-step verification stays in place.</p>
  <p>If you turn on phone alerts, Supabase links your account to this browser’s delivery address and subscription keys. The phone or browser provider relays a general alert and may hold it for up to three days if you are offline. Open the app and sign in to read the notice. The lock screen never includes the notice text or pupil records.</p>
  <p>Use a personal device. To disconnect it, turn off alerts in Settings or sign out manually while online. Closing the app and automatic timeouts leave alerts on. A notice already sent may still arrive. Tell the school if you lose your device.</p>
@@ -3516,10 +3661,10 @@ function loginScreen(message=''){
  <div class="entry"><section class="signbox">
  <div class="kicker">${icon('GraduationCap',21)} School portal</div>
  <h2>Welcome back</h2>
- <p class="gintro">Use your school email to access your dashboard.</p>
+ <p class="gintro">Students use their student ID. Staff and parents can use their school ID or registered phone number.</p>
  ${message?'<p class="response" role="status">'+esc(message)+'</p>':''}
  <form method="post" data-login="yes">
- <div class="gfield"><label for="account-email">Email address</label><div>${icon('Mail',18)}<input type="email" id="account-email" name="email" required autocomplete="username" inputmode="email" autocapitalize="none" spellcheck="false" placeholder="Enter your email" maxlength="254"></div></div>
+ <div class="gfield"><label for="account-email">School ID, phone or email</label><div>${icon('UserRound',18)}<input type="text" id="account-email" name="email" required autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Enter your ID, phone or email" maxlength="254"></div></div>
  <div class="gfield"><div class="glabels"><label for="account-password">Password</label>${action('loginhelp','Need help?','','gtext')}</div>
  <div>${icon('KeyRound',18)}<input type="password" id="account-password" name="password" required autocomplete="current-password" minlength="6" placeholder="Enter your password">${action('reveal','','Eye','expose','aria-label="Show password" aria-pressed="false"')}</div></div>
  <p class="loginMessage" role="alert" hidden></p>
@@ -3626,7 +3771,7 @@ async function dispatch(code){
    input.type=show?'text':'password';btn.setAttribute('aria-label',show?'Hide password':'Show password');btn.setAttribute('aria-pressed',String(show));break
  }
  case 'loginhelp':modal('Sign-in help',`<div class="notice stack">
- <h3>Signing in</h3><p>Use the email and password issued by the school. If you do not have an account, contact the school office.</p>
+ <h3>Signing in</h3><p>Students must enter the student ID on their school record and their password. Email and phone sign-in are unavailable for students.</p><p>Parents and staff use their school ID, registered phone number or existing email with their password. Ugandan mobile numbers can start with 07 or +2567. Ask the school office for your ID or to update a phone number.</p>
  <div>${action('probe','Check connection','Cloud')}<p id="connectionStatus" role="status"></p></div>
  <h3>Forgot your password or lost your authenticator?</h3><p>After verifying your identity, the school administrator can reset a forgotten password. This leaves two-step verification in place. Contact the school office in Nakawuka for help with an authenticator. To change your own password, sign in and open Settings → Change password. Never share a password, setup key or verification code.</p>
  <h3>Missing a class or student?</h3><p>Ask the administrator to verify your role and any class or pupil links under Settings → Manage access.</p>
