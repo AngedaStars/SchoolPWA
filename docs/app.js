@@ -3664,6 +3664,38 @@ document.addEventListener('keydown',e=>{
  if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'&&user&&!$('#dialog').open){e.preventDefault();showSearch()}
 });
 $('#dialog').addEventListener('cancel',e=>{e.preventDefault();closeModal()});
+// Check the static host, never Supabase, for new builds. Keep active work intact.
+function watchPortalUpdates(){
+ const worker=navigator.serviceWorker;
+ let previous=worker.controller,registration,lastCheck=Date.now(),checking=false;
+ const check=async()=>{
+   if(!registration||checking||document.hidden||navigator.onLine===false||
+      Date.now()-lastCheck<600000)return;
+   checking=true;lastCheck=Date.now();
+   try{await registration.update()}catch{/* Retry when the web host is reachable. */}
+   finally{checking=false}
+ };
+ worker.addEventListener('controllerchange',()=>{
+   const prior=previous;
+   previous=worker.controller;
+   if(!prior||!previous||prior===previous||ending)return;
+   const login=$('form[data-login="yes"]');
+   if(!user&&!busy&&!mode&&login&&!document.hidden&&navigator.onLine!==false&&
+      !document.querySelector('dialog[open]')&&!login.contains(document.activeElement)&&
+      !login.querySelector('button:disabled')&&
+      !Array.from(login.querySelectorAll('input')).some(input=>input.value)){
+     location.reload();
+   }else{
+     toast('An update is ready. Finish your work and reopen the portal to use it.');
+   }
+ });
+ navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'}).then(result=>{
+   registration=result;
+   window.addEventListener('online',check);
+   document.addEventListener('visibilitychange',check);
+   setInterval(check,600000);
+ }).catch(()=>{console.warn('App updates unavailable')});
+}
 async function init(){
  let framed=false;
  try{framed=window.top!==window.self&&window.top.location.origin!==location.origin}catch{framed=true}
@@ -3671,7 +3703,7 @@ async function init(){
    $('#app').innerHTML='<main class="empty">For account safety, open the school portal in its own window. <a class="btn primary" href="./" target="_blank" rel="noopener noreferrer">Open Angeda Stars</a></main>';return
  }
  if('serviceWorker' in navigator&&location.protocol==='https:'){
-   navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'}).catch(()=>{console.warn('App updates unavailable')});
+   watchPortalUpdates();
  }
  if(!['file:','https:'].includes(location.protocol)&&!['localhost','127.0.0.1','[::1]'].includes(location.hostname)){
    $('#app').innerHTML='<main class="empty">Open Angeda Stars over HTTPS to sign in.</main>';return;

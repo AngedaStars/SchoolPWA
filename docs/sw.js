@@ -1,21 +1,22 @@
-// Build 9b1dc00346409285. A live school always needs a fresh session and connection.
-// Remove our old cache-first shell. Leave all requests, including Auth, to the browser.
+// Build 31b0fa7c1803c740. A live school always needs a fresh session and connection.
+// Clear old shell caches without navigating windows that may have unsaved forms.
 self.addEventListener('install', event=>event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate', event=>event.waitUntil((async()=>{
  const prefix='angeda-pwa-'+self.registration.scope+'-';
  const old=(await caches.keys()).filter(k=>k.startsWith(prefix));
  for(const k of old)await caches.delete(k);
  await self.clients.claim();
- // Upgrade a previously cached installation once, including an already open start page.
- if(old.length){
-   for(const tab of await self.clients.matchAll({type:'window'})){
-    const dest=new URL(tab.url);dest.hash='';dest.search='';
-    if(dest.href===self.registration.scope||dest.href===new URL('index.html',self.registration.scope).href){
-     try{await tab.navigate(dest.href)}catch{}
-    }
-   }
- }
 })()));
+
+// Revalidate just the public start page on launch. Never intercept school API calls.
+self.addEventListener('fetch',event=>{
+ const request=event.request;
+ if(request.method!=='GET'||request.mode!=='navigate')return;
+ const page=new URL(request.url),scope=self.registration.scope;
+ page.search='';page.hash='';
+ if(page.href!==scope&&page.href!==new URL('index.html',scope).href)return;
+ event.respondWith(fetch(request,{cache:'no-cache'}));
+});
 
 // The worker never displays remote content or navigates to a remote payload URL.
 self.addEventListener('push', event=>{

@@ -30,7 +30,7 @@ assert(!/<base\b/i.test(html), 'Base tag could change how the repository path re
 const worker=js.match(/serviceWorker\.register\(\s*['"]([^'"]+)['"](?:\s*,\s*(\{[^}]*\}))?/);
 const crest=js.match(/\bCREST\s*=\s*['"]([^'"]+)['"]/);
 assert(worker && crest, 'Missing worker registration or school crest');
-for (const dir of ['/', '/Angeda-Stars/', '/schools/Angeda-Stars/']) {
+for (const dir of ['/', '/SchoolPWA/', '/Angeda-Stars/', '/schools/Angeda-Stars/']) {
   const scope=new URL(dir,'https://pages.example.test'), entry=new URL('index.html',scope);
   const seen=new Set();
   function resolve(ref,base=entry) {
@@ -90,4 +90,6 @@ for(const name of ['app.js','app.css','index.html','sw.js','app.webmanifest','_h
   if (name==='index.html'||name==='_headers')
     assert(source.includes('connect-src '+service[1]+';'), 'Network policy must match the school project in '+name);
 }
+const build=createHash('sha256').update(html+files.get('app.webmanifest').toString()).digest('hex').slice(0,16);
+assert(String(files.get('sw.js')).startsWith('// Build '+build+'.'),'Refresh the service worker version with tools/refresh-assets.cjs');
 console.log('PASS release versions and Supabase references');

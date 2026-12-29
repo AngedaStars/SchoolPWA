@@ -2,7 +2,7 @@
 
 # Angeda Stars Nursery & Primary School
 
-**School portal · Nakawuka, Wakiso · Release 7**
+**School portal · Nakawuka, Wakiso · [GitHub Pages](https://angedastars.github.io/SchoolPWA/)**
 
 Teachers, families and school staff use the portal for attendance, academic records, fees, school notices and events. Each person signs in with an individual school account. Access depends on their role and the classes or children linked to them.
 
@@ -10,7 +10,7 @@ The browser app runs from the `docs` folder. It connects to the school’s exist
 
 ## Publish the portal
 
-Keep the source repository private and publish only **`docs/`** on a school-approved HTTPS host. Use a dedicated web address that the school controls. Check access to preview deployments before entering real records.
+This repository is public. Only **`docs/`** is published as the website. Use a dedicated, school-approved HTTPS address for real records. Keep private configuration, backups and school records outside this repository.
 
 | Deployment setting | Value |
 | --- | --- |
@@ -26,9 +26,13 @@ For [Cloudflare Pages](https://developers.cloudflare.com/pages/get-started/git-i
 
 The hosted sign-in page and the two campus photographs can be public even when the repository is private. Confirm approval before publishing. The app uses a Supabase publishable key. Never put a server key, password, database dump, login sheet, backup or pupil file in the repository.
 
-### GitHub Pages preview
+### Automatic updates
 
-Where available, select **Settings → Pages → Deploy from a branch**, choose **main** and **/docs**, then enable HTTPS. Use **Need help? → Check connection** to check connectivity without signing in. Keep the repository private. [GitHub advises against using Pages to collect passwords](https://docs.github.com/en/pages/getting-started-with-github-pages/securing-your-github-pages-site-with-https). Use the school’s production host for sign-in and school records.
+GitHub Pages publishes the `docs` folder from `main` over HTTPS. Run the checks below before pushing. After a push, open [Actions](https://github.com/AngedaStars/SchoolPWA/actions) and check that the Pages deployment succeeded for the expected commit. To roll back, revert the release commit and push the revert to `main`. This publishes the browser app only. Database and server changes require a separate release.
+
+Installed browsers check for the latest page at launch. When the portal remains open, it checks for a new service worker while visible and online. A new version can refresh an untouched sign-in screen. Finish and save any work before reopening the app if an update arrives while you are signed in.
+
+Use **Need help? → Check connection** to test the GitHub Pages site without signing in. [GitHub advises against using Pages for password transactions](https://docs.github.com/en/pages/getting-started-with-github-pages/securing-your-github-pages-site-with-https). Use the school’s production host for sign-in and school records. Each web address has its own installation and notification permissions.
 
 ## Keep data use low
 
