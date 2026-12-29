@@ -1,0 +1,93 @@
+'use strict';
+// Offline file checks only. Run with Node.js 20 or later and the intended static web root.
+const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
+assert(process.argv[2], 'Usage: node check-pages.cjs <web-root>');
+const root = path.resolve(process.argv[2]);
+const files = new Map();
+const required = 'index.html app.js app.css app.webmanifest sw.js icon-192.png icon-512.png apple-touch-icon.png maskable.png front.webp courtyard.webp Inter.woff2 licenses.txt'.split(' ');
+const safe = new Set([...required, '.nojekyll','_headers']);
+const names = new Set();
+for (const f of fs.readdirSync(root, {withFileTypes:true})) {
+  const name = f.name;
+  assert(!names.has(name.toLowerCase()), 'Case collision: '+name);
+  names.add(name.toLowerCase());
+  assert(f.isFile() && safe.has(name), 'Unexpected file, directory, symlink or case: '+name);
+  const b = fs.readFileSync(path.join(root,name));
+  files.set(name, b);
+  if (!/\.(?:woff2|png|webp)$/.test(name)) {
+    assert(!/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|sb_secret_|service_role|BEGIN (?:RSA |EC )?PRIVATE KEY|eyJ[\w-]+\.[\w-]+\.[\w-]+|github_pat_|ghp_[a-z0-9]{20}/i.test(String(b)), 'Review sensitive data in '+name);
+    if (/\.(?:js|css|html|webmanifest)$/.test(name))
+      assert(!/startDemo|makeDemo|seed(?:Study|Finance)|demo mode|sample workspace|localStorage|test account|\.invalid\b|demo learner|fake school/i.test(String(b)), 'Review sample data in '+name);
+  }
+}
+for (const file of required) assert(files.get(file)?.length, 'Missing, empty or wrong letter case: '+file);
+const html=String(files.get('index.html')), js=String(files.get('app.js')), css=String(files.get('app.css'));
+const manifest=JSON.parse(String(files.get('app.webmanifest')));
+const attr=(tag,key)=>tag.match(new RegExp('\\b'+key+'=["\']([^"\']+)["\']','i'))?.[1];
+const assets=[...html.matchAll(/<(?:script|link|img)\b[^>]*>/gi)].map(x=>x[0]);
+assert(!/<base\b/i.test(html), 'Base tag could change how the repository path resolves');
+const worker=js.match(/serviceWorker\.register\(\s*['"]([^'"]+)['"](?:\s*,\s*(\{[^}]*\}))?/);
+const crest=js.match(/\bCREST\s*=\s*['"]([^'"]+)['"]/);
+assert(worker && crest, 'Missing worker registration or school crest');
+for (const dir of ['/', '/Angeda-Stars/', '/schools/Angeda-Stars/']) {
+  const scope=new URL(dir,'https://pages.example.test'), entry=new URL('index.html',scope);
+  const seen=new Set();
+  function resolve(ref,base=entry) {
+    assert(ref && !/^(?:[a-z]+:|\/|\\\\)/i.test(ref), 'Asset URL must be relative: '+ref);
+    const u=new URL(ref,base);
+    assert(u.href.startsWith(scope.href), 'Outside repository: '+ref);
+    const name=decodeURIComponent(u.pathname.slice(dir.length));
+    assert(files.has(name), 'Missing or mismatched case: '+name);
+    seen.add(name);
+    return {name, url:u};
+  }
+  for(const tag of assets){
+    const {name}=resolve(attr(tag,'src')||attr(tag,'href'));
+    if (name==='app.css'||name==='app.js'){
+      const hash='sha256-'+createHash('sha256').update(files.get(name)).digest('base64');
+      assert.equal(attr(tag,'integrity'),hash,'SRI mismatch: '+name);
+    }
+  }
+  const cssUrl=new URL('app.css',scope);
+  for(const [,ref] of css.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/gi)) if(!ref.startsWith('data:')) resolve(ref,cssUrl);
+  assert.equal(resolve(crest[1]).name,'icon-192.png');
+  const sw=resolve(worker[1]);
+  assert.equal(sw.name,'sw.js');
+  const explicitScope=worker[2]?.match(/\bscope\s*:\s*['"]([^'"]+)['"]/)?.[1];
+  assert.equal(new URL(explicitScope||'.',explicitScope?entry:sw.url).href,scope.href,'Wrong service worker scope');
+  const manifestUrl=new URL('app.webmanifest',scope);
+  const start=new URL(manifest.start_url,manifestUrl);
+  assert.equal(start.href,scope.href,'Wrong app start URL');
+  assert.equal(new URL(manifest.scope,manifestUrl).href,scope.href,'Wrong app scope');
+  for(const icon of manifest.icons){
+    const {name}=resolve(icon.src,manifestUrl), buf=files.get(name);
+    assert.equal(icon.sizes,buf.readUInt32BE(16)+'x'+buf.readUInt32BE(20),'Wrong icon size: '+name);
+  }
+  for(const f of required.filter(x=>!['index.html','licenses.txt'].includes(x))) assert(seen.has(f), 'Unreferenced asset: '+f);
+  // The PWA id resolves relative to the origin, unlike start_url and scope.
+  const id=manifest.id == null ? start : new URL(manifest.id,start.origin);
+  assert.equal(id.href,start.href,'App id collides with another project. Omit id to inherit start_url.');
+  console.log('PASS '+dir+' including '+seen.size+' assets, case, integrity, manifest, identity and worker scope');
+}
+console.log('PASS deployable file set and private content checks');
+for(const name of ['app.css','app.js']){
+  const version=createHash('sha256').update(files.get(name)).digest('hex').slice(0,14);
+  assert(html.includes(name+'?v='+version+'"'),'Stale version for '+name+'. Run node tools/refresh-assets.cjs');
+}
+assert(!/\/auth\/v1\/signup|activate (?:your )?account|data-register|Cloud\.register\(/i.test(js+html),'Public registration must be absent');
+assert(js.includes('/auth/v1/token?grant_type=password'),'Password sign-in is missing');
+const frontVersion=createHash('sha256').update(files.get('front.webp')).digest('hex').slice(0,12);
+assert(css.includes('front.webp?v='+frontVersion+'"'),'Stale school photo version. Run node tools/refresh-assets.cjs');
+assert(html.includes("form-action 'none'"),'The form security policy is missing');
+const service=js.match(/const SCHOOL_PROJECT=\{"url":"([^"]+)","key":"sb_publishable_[A-Za-z0-9_-]+"\}/);
+assert(service&&/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(service[1]),'Review the school project URL and publishable key');
+const origins = new Set([service[1],'https://pdpo.go.ug','http://www.w3.org']);
+for(const name of ['app.js','app.css','index.html','sw.js','app.webmanifest','_headers']){
+  const source=String(files.get(name)||'');
+  for(const [match] of source.matchAll(/https?:\/\/[a-z0-9.\-]+(?::[0-9]+)?/gi))
+    assert(origins.has(match),'Review external address in '+name);
+  if (name==='index.html'||name==='_headers')
+    assert(source.includes('connect-src '+service[1]+';'), 'Network policy must match the school project in '+name);
+}
+console.log('PASS release versions and Supabase references');
