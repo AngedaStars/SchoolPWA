@@ -1,4 +1,4 @@
-// Build a7e8ed3de3d427ca. A live school always needs a fresh session and connection.
+// Build 7ef7d4dea532bba6. A live school always needs a fresh session and connection.
 // Clear old shell caches without navigating windows that may have unsaved forms.
 self.addEventListener('install', event=>event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate', event=>event.waitUntil((async()=>{

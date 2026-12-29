@@ -38,12 +38,17 @@ function toast(text){
  const node=$('#toast');node.textContent=text;node.hidden=false;$('#dialog[open]')?.append(node);
  clearTimeout(activityTimer);activityTimer=setTimeout(()=>node.hidden=true,4600);
 }
+function setContents(target,...nodes){
+ if(target.replaceChildren)return target.replaceChildren(...nodes);
+ target.textContent='';
+ if(nodes.length)target.append(...nodes)
+}
 function modal(title,html,wide=false){
  const el=$('#dialog');closeMenu();document.body.append($('#toast'));
  el.className=(wide?'wide ':'')+(/^(Add |Edit |Recent activity|School calendar|Student details|Staff member details|Event details)/.test(title)?'sheet':'');el.innerHTML='<div class="modalhead"><h2 id="modaltitle">'+esc(title)+'</h2>'+tool('close','Close','X')+'</div><div class="modalbody">'+html+'</div>';
  if(!el.open) el.showModal();el.scrollTop=0;
 }
-function closeModal(){if(removingSamples&&user)return;document.body.append($('#toast'));const d=$('#dialog');d.close();d.replaceChildren()}
+function closeModal(){if(removingSamples&&user)return;document.body.append($('#toast'));const d=$('#dialog');d.close();setContents(d)}
 function confirmDo(title,desc,fn,label='Confirm',danger=false){
  modal(title,'<p class="explain">'+esc(desc)+'</p><div class="actions">'+action('close','Cancel')+'<button type="button" id="confirmed" class="btn '+(danger?'danger':'primary')+'">'+esc(label)+'</button></div>');
  $('#confirmed').onclick=fn;
@@ -54,7 +59,7 @@ function download(name,body,type='text/plain'){
 function csv(name,rows){
  if(canManageSamples()&&includeSamples&&['attendance','academics','timetable','reports'].includes(route))
     name='Samples-visible-'+name;
- const cell=s=>'"'+String(s??'').replace(/^(\s*[=+@-]|[\t\r\n])/,"'$1").replaceAll('"','""')+'"';
+ const cell=s=>'"'+String(s??'').replace(/^(\s*[=+@-]|[\t\r\n])/,"'$1").replace(/"/g,'""')+'"';
  download(name+(/\.csv$/i.test(name)?'':'.csv'),'\ufeff'+rows.map(r=>r.map(cell).join(',')).join('\r\n'),'text/csv;charset=utf-8')
 }
 function printDoc(title,html){
@@ -78,7 +83,7 @@ function printDoc(title,html){
    if(!mark.isConnected)return;
    mark.onerror=()=>{
      if(!mark.isConnected)return;
-     sheet.replaceChildren();
+     setContents(sheet);
      toast('Could not load the school logo. Reconnect and try printing again.');
    };
    mark.src=CREST;
@@ -86,7 +91,7 @@ function printDoc(title,html){
  mark.onload=ready;
  mark.onerror=fallback;
 }
-window.addEventListener('afterprint',()=>$('#print').replaceChildren());
+window.addEventListener('afterprint',()=>setContents($('#print')));
 function assemble(data){
  const out=blank();for(const k of kinds)if(Array.isArray(data?.[k]))out[k]=data[k];return out
 }
@@ -116,7 +121,7 @@ function toggleSamples(){
  scopeRows(loadedRows);
  scopeVersion++;
  listView={};chartDay='';agendaDate='';seenNotices=[];
- $('#print').replaceChildren();
+ setContents($('#print'));
  go(route,tab?{tab}:{});
 }
 function startCloud(pkg){
@@ -382,7 +387,7 @@ const Cloud = (() => {
       dialog.querySelector('button[value=cancel]').onclick = () => dialog.close('cancel');
       dialog.onclose = () => {
         const code = dialog.returnValue === 'verify' ? dialog.querySelector('input').value : null;
-        dialog.replaceChildren();
+        setContents(dialog);
         dialog.remove();
         resolve(code);
       };
@@ -1038,7 +1043,7 @@ const study = (() => {
   const formHandlers={daily:saveRegister,marks:saveMarks,plan:savePlan,slot:saveSlot,rules:saveRules,import:importMarks};
   document.addEventListener('submit',async e=>{
     const f=e.target, method=f.dataset.studyForm;
-    if(!Object.hasOwn(formHandlers,method))return;
+    if(!Object.prototype.hasOwnProperty.call(formHandlers,method))return;
     e.preventDefault();
     if(f.dataset.saving)return;
     f.dataset.saving='1';
@@ -1945,7 +1950,7 @@ const reports = (() => {
   const showCell=(v,title)=>{
     if(v==null||v==='')return '—';
     if(typeof v==='number')return num(v);
-    if(title==='Status'&&Object.hasOwn(tags,v))return badge(v,tags[v]);
+    if(title==='Status'&&Object.prototype.hasOwnProperty.call(tags,v))return badge(v,tags[v]);
     if(typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v))return esc(fmtDate(v));
     return esc(v);
   };
@@ -2261,7 +2266,7 @@ function trendLine(series,i){
  const low=Math.min(...series),range=Math.max(...series)-low;
  const points=series.map((v,j)=>[3+j*82/(series.length-1||1),range?33-(v-low)*26/range:18]);
  const d=points.reduce((s,[x,y],j)=>{if(!j)return 'M'+x+' '+y;const [px,py]=points[j-1];return s+' C'+[(px+x)/2,py,(px+x)/2,y,x,y].join(' ')},'');
- const [x,y]=points.at(-1);
+ const [x,y]=points[points.length-1];
  return `<svg class="trend" aria-hidden="true" viewBox="0 0 92 44"><defs><linearGradient id="shade${i}" x1="0" x2="0" y1="0" y2="1"><stop stop-color="currentColor" stop-opacity=".3"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs><path d="${d}V44H3Z" fill="url(#shade${i})"/><path class="inkline" d="${d}" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" pathLength="100"/><circle cx="${x}" cy="${y}" r="4.2" fill="currentColor" stroke="white" stroke-width="2.4"/></svg>`
 }
 function focusPanel(r){
@@ -2501,7 +2506,7 @@ function connectPortrait(k,r){
  button.onclick=async()=>{
   if(button.disabled||!current()||enforceIdle())return;
   if(button.getAttribute('aria-expanded')==='true'){
-   slot.replaceChildren();button.setAttribute('aria-expanded','false');button.textContent='Show photo';return
+   setContents(slot);button.setAttribute('aria-expanded','false');button.textContent='Show photo';return
   }
   button.disabled=true;slot.textContent='Loading photo…';
   try{
@@ -2523,7 +2528,7 @@ function connectPortrait(k,r){
    const img=document.createElement('img');
    img.alt='Photo of '+r.name;img.style.cssText='display:block;max-width:min(180px,55vw);max-height:210px;border-radius:12px;object-fit:contain';
    img.onerror=()=>{if(current()&&img.isConnected){slot.textContent='This photo could not be displayed.';button.setAttribute('aria-expanded','false');button.textContent='Show photo'}};
-   img.src=data;slot.replaceChildren(img);button.setAttribute('aria-expanded','true');button.textContent='Hide photo'
+   img.src=data;setContents(slot,img);button.setAttribute('aria-expanded','true');button.textContent='Hide photo'
   }catch(err){if(current())slot.textContent=err.message||'Could not load this photo.'}
   finally{if(current())button.disabled=false}
  };
@@ -2843,7 +2848,7 @@ const PhoneAlerts = (() => {
  }
  function publicBytes(text){
    if(typeof text!=='string'||!/^[A-Za-z0-9_=-]+$/.test(text))throw Error('Missing push key');
-   const b64=text.replaceAll('-','+').replaceAll('_','/');
+   const b64=text.replace(/-/g,'+').replace(/_/g,'/');
    const bytes=Uint8Array.from(atob(b64+'='.repeat((4-b64.length%4)%4)),s=>s.charCodeAt(0));
    if(bytes.length!==65||bytes[0]!==4)throw Error('Unrecognised push key');
    return bytes
@@ -3130,7 +3135,7 @@ function showSearch(){
   $('#results').innerHTML=result.map(([a,l,i,info])=>'<button type="button" class="result" data-act="'+esc(a)+'">'+icon(i)+esc(l)+'<small>'+esc(info)+'</small></button>').join('')||'<p class="empty">No results found.</p>'
  };field.oninput();field.onkeydown=e=>{if(e.key==='Enter')$('#results button')?.click()}
 }
-function closeMenu(){$('#menu').hidden=true;$('#menu').replaceChildren()}
+function closeMenu(){$('#menu').hidden=true;setContents($('#menu'))}
 function menu(name){
  const list=name==='profile'?[['go:settings','Settings','Settings'],['install','Install app','Download'],['sync','Refresh records','RefreshCw'],['logout','Sign out','LogOut']]:db.notices.slice().reverse().sort((a,b)=>b.date.localeCompare(a.date)).slice(0,5).map(r=>['view:notices:'+r.id,r.title,'Megaphone']);
  if(name==='alerts'){
@@ -3181,7 +3186,7 @@ function confirmSampleRemoval(owner,count){
    if(!current())return;
    if(pkg?.user?.id!==owner.id||pkg.user.hasSamples===true)throw Error('Sign in again to confirm the update.');
    removingSamples=false;
-   listView={};$('#print').replaceChildren();
+   listView={};setContents($('#print'));
    startCloud(pkg);go('settings');
    toast(num(result.removed)+' sample records removed. School access ended for '+num(result.accounts)+' accounts.');
   }catch(error){
@@ -3657,7 +3662,7 @@ async function memberPanel() {
       const force=privileged(kind);
       const login=find('#memberLogin');
       if(login){
-        if(!kind||kind==='learner')login.replaceChildren();
+        if(!kind||kind==='learner')setContents(login);
         else if(!login.firstChild)login.innerHTML='<div class="stack">'+memberLoginFields(v,true)+'</div>';
       }
       find('#memberFactor').innerHTML=check('mfa','yes','Require an authenticator code',force||v.requireMfa)+
@@ -3848,7 +3853,7 @@ function logOut(message=''){
  ending=true;
  const wasCloud=mode==='cloud';mode='';db=blank();loadedRows=null;includeSamples=true;user=null;rights=[];readable=[];listView={};chartDay='';seenNotices=[];routeParams={};route='home';
  closeModal();closeMenu();for(const d of document.querySelectorAll('dialog[open]'))d.close('cancel');
- $('#print').replaceChildren();$('#toast').hidden=true;$('#toast').textContent='';document.body.classList.remove('shown','collapsed','saving','school-open');
+ setContents($('#print'));$('#toast').hidden=true;$('#toast').textContent='';document.body.classList.remove('shown','collapsed','saving','school-open');
  $('#app').className='atgate';$('#app').innerHTML='<main class="empty">Signing out…</main>';document.title='Angeda Stars';
  if(wasCloud)PhoneAlerts.signOut(!message).then(()=>Cloud.logout()).finally(()=>{try{sessionStorage.setItem(exitKey(),message==='Signed out after 20 minutes of inactivity.'?'idle':'out')}catch{}location.reload()});
  else {ending=false;loginScreen(message)}
