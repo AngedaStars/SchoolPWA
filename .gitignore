@@ -1,0 +1,24 @@
+# Keep this repository dedicated to the portal. Only the reviewed files are tracked.
+*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/tools/
+!/tools/check-pages.cjs
+!/tools/refresh-assets.cjs
+!/docs/
+!/docs/.nojekyll
+!/docs/_headers
+!/docs/index.html
+!/docs/app.js
+!/docs/app.css
+!/docs/app.webmanifest
+!/docs/sw.js
+!/docs/apple-touch-icon.png
+!/docs/icon-192.png
+!/docs/icon-512.png
+!/docs/maskable.png
+!/docs/Inter.woff2
+!/docs/front.webp
+!/docs/courtyard.webp
+!/docs/licenses.txt

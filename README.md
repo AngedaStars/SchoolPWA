@@ -1,0 +1,77 @@
+<p align="center"><img src="docs/icon-192.png" alt="Angeda Stars crest" width="88" height="88"></p>
+
+# Angeda Stars Nursery & Primary School
+
+**School portal · Nakawuka, Wakiso · Release 7**
+
+Teachers, families and school staff use the portal for attendance, academic records, fees, school notices and events. Each person signs in with an individual school account. Access depends on their role and the classes or children linked to them.
+
+The browser app runs from the `docs` folder. It connects to the school’s existing Supabase project and needs an internet connection. There is no build step, package installation or database setup for this release.
+
+## Publish the portal
+
+Keep the source repository private and publish only **`docs/`** on a school-approved HTTPS host. Use a dedicated web address that the school controls. Check access to preview deployments before entering real records.
+
+| Deployment setting | Value |
+| --- | --- |
+| Production branch | `main` |
+| Framework | None |
+| Root directory | Repository root |
+| Build command | None, or `exit 0` if required |
+| Published directory | `docs` |
+| Environment variables | None |
+| Start page | `index.html` |
+
+For [Cloudflare Pages](https://developers.cloudflare.com/pages/get-started/git-integration/), grant access to this repository only and select the [static site settings](https://developers.cloudflare.com/pages/framework-guides/deploy-anything/) above. The [headers file](https://developers.cloudflare.com/pages/configuration/headers/) is in `docs/_headers`. Check that the production host applies the headers and serves `sw.js` as JavaScript and `app.webmanifest` as a web manifest.
+
+The hosted sign-in page and the two campus photographs can be public even when the repository is private. Confirm approval before publishing. The app uses a Supabase publishable key. Never put a server key, password, database dump, login sheet, backup or pupil file in the repository.
+
+### GitHub Pages preview
+
+Where available, select **Settings → Pages → Deploy from a branch**, choose **main** and **/docs**, then enable HTTPS. Use **Need help? → Check connection** to check connectivity without signing in. Keep the repository private. [GitHub advises against using Pages to collect passwords](https://docs.github.com/en/pages/getting-started-with-github-pages/securing-your-github-pages-site-with-https). Use the school’s production host for sign-in and school records.
+
+## Keep data use low
+
+- To see changes made by another person, select **Settings → Refresh records** in the open session. Reloading the browser ends the session and requires a fresh sign-in.
+- The portal leaves portraits out of the initial register download. Open a record and select **Show photo** when you need to see one. The browser reduces the size of new portraits before upload.
+- The web host serves campus images, the crest, icons and the typeface. Keep these assets in `docs` so the portal can load them directly.
+- A full export can transfer substantially more data than a normal refresh. Only take a backup when needed under the school’s backup policy. Store it securely outside the repository.
+
+## School accounts
+
+1. On the approved production host, open **Need help? → Check connection**, then sign in and check the school profile, term and classes. Enable **Settings → Two-step verification**. The session ends after 20 minutes of inactivity. Always sign out on a shared device.
+2. Verify the member’s identity, email ownership and access to the requested records. Within 30 minutes of signing in, the administrator can open **Settings → Manage access → Create member**. For an existing confirmed sign-in, use **Grant access**. A register entry alone does not provide access.
+3. Check the role, classes, subjects and linked children. Select **Review access**. For a new sign-in, choose **Generate a unique password automatically** or **Choose a password myself**. Give the member their password privately while the result is visible. It cannot be retrieved later.
+4. Members can choose **Settings → Change password** at any time. Replace temporary passwords promptly. The app requires at least six characters for teachers and pupils and twelve for other roles. [Supabase password rules](https://supabase.com/docs/guides/auth/password-security) may require more.
+5. After checking identity, an administrator can select **Reset password** beside an eligible active account in **Manage access** or **Sample accounts**. This ends previous school sessions and disconnects the member’s phone alerts. Two-step verification stays in place. Contact the project owner for lost authenticators or administrator and director recovery.
+
+The portal has no public registration form. Review [Supabase sign-up settings](https://supabase.com/docs/guides/auth/general-configuration) separately and keep email confirmation enabled. If using email recovery outside the portal, verify [email delivery](https://supabase.com/docs/guides/auth/auth-smtp) and [approved redirect URLs](https://supabase.com/docs/guides/auth/redirect-urls).
+
+## Phone alerts
+
+Install the app from the approved HTTPS address and open it from its icon. On iPhone or iPad, use Safari → Share → Add to Home Screen on iOS or iPadOS 16.4 or later. On each personal device, sign in and choose **Settings → Phone alerts → Enable phone alerts**, then allow notifications. Closing the app or an idle timeout leaves alerts on. To disconnect a device, turn alerts off or sign out manually while online.
+
+An administrator can open **Communications → Noticeboard**, choose a group and audience, then save a notice. To alert phones, open the saved notice, review the recipients and choose **Send phone alert → Send now**. The lock screen shows a general message. Members open the noticeboard to read the announcement.
+
+Delivery depends on connectivity, browser support and phone settings. Providers can retain an accepted alert for up to three days while a device is offline. If attempts remain queued or failed, retry the same notice later. The service skips subscriptions already accepted for that revision. Verify delivery on real devices before relying on this channel.
+
+## Test accounts
+
+Under **Settings → Sample accounts**, authorised administrators can check parent and pupil links or disable test accounts. For notification tests, show samples and choose **Sample accounts only** before saving the notice. Select **Hide samples** when preparing school reports. School finance totals exclude sample transactions. The administrator can remove the sample group after testing through the confirmation in Settings.
+
+## Maintaining the release
+
+The school’s Supabase service handles sign-in, school records, permissions and phone alerts. Keep server code and credentials outside this browser repository. The service worker handles generic alerts and opens the noticeboard. It does not cache authentication responses or school records.
+
+When updating a GitHub repository manually, keep `docs` and `tools` at the top level alongside this README, `.gitignore` and `.gitattributes`. Review the changed files before committing. Keep the file names and capitalisation unchanged.
+
+Maintainers can use Node.js 20 or later for the following offline checks. Run them from the repository root after editing assets. No dependencies are required.
+
+```sh
+node tools/refresh-assets.cjs
+node --check docs/app.js
+node --check docs/sw.js
+node tools/check-pages.cjs docs
+```
+
+Commit the updated integrity hashes, stylesheet and worker version with the source changes. Check the published address and refresh an existing installation. Review [third-party licence notices](docs/licenses.txt) before distributing a copy.
