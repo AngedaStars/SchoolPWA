@@ -505,33 +505,55 @@ const Cloud = (() => {
       throw err;
     }
   }
-  function askCode(secret) {
+  // Keep leading zeroes. Accept grouped codes without ever taking a prefix of a longer value.
+  function authenticatorCode(value) {
+    const digits = value.replace(/[\s-]/g, '');
+    return /^\d{6}$/.test(digits) ? digits : null;
+  }
+  function askCode(secret, retry='') {
+    const hint = 'Enter the current six-digit code from your authenticator app for Angeda Stars.';
+    const invalid = 'Use the six digits shown in your app. The long setup key goes in the authenticator app.';
     if (typeof document === 'undefined' || !document.createElement('dialog').showModal) {
-      const intro = secret ? 'Add this private key to your authenticator app.\n\n' + secret + '\n\n' : '';
-      return window.prompt(intro + 'Enter your six-digit authenticator code.');
+      const intro = secret ? 'Add this setup key to your authenticator app.\n\n' + secret + '\n\n' : '';
+      const value = window.prompt(intro + (retry || hint));
+      if (value === null) return null;
+      const code = authenticatorCode(value);
+      if (!code) throw new Error(invalid);
+      return code;
     }
     return new Promise(resolve => {
       const dialog = document.createElement('dialog');
       dialog.setAttribute('aria-labelledby','asMfaTitle');
       dialog.style.cssText = 'width:min(420px,94vw);border:0;border-radius:16px;padding:24px;background:var(--paper);color:var(--ink)';
       dialog.innerHTML = '<form class="stack" method="dialog"><h2 id="asMfaTitle">Two-step verification</h2>' +
-        (secret ? '<p>For your first sign-in, add Angeda Stars to your authenticator as a time-based account. Enter this key and keep a private recovery copy. Never share it with anyone.</p>' +
-            '<code style="overflow-wrap:anywhere;user-select:all;background:var(--soft);padding:10px"></code>' :
-            '<p>Enter the six digits shown in your authenticator app for Angeda Stars.</p>') +
+        (secret ? '<p>In your authenticator app, add Angeda Stars as a time-based account. Enter this private setup key there and keep a safe copy.</p>' +
+            '<code style="overflow-wrap:anywhere;user-select:all;background:var(--soft);padding:10px"></code>' : '') +
+        '<p id="asMfaHint">'+hint+' You can paste the code with spaces or hyphens.</p>' +
         '<label>Authenticator code<input type="password" autocomplete="one-time-code" inputmode="numeric" ' +
-        'minlength="6" maxlength="6" pattern="[0-9]{6}" required autofocus></label>' +
-        '<div class="actions"><button class="btn" value="cancel" formnovalidate>Cancel</button>' +
+        'aria-describedby="asMfaHint asMfaError" required autofocus></label>' +
+        '<p id="asMfaError" class="loginMessage" role="alert" hidden></p>' +
+        '<div class="actions"><button class="btn" type="button" value="cancel">Cancel</button>' +
         '<button class="btn primary" value="verify">Verify</button></div></form>';
       if (secret) dialog.querySelector('code').textContent = secret;
+      const input = dialog.querySelector('input'), error = dialog.querySelector('#asMfaError');
+      if (retry) { error.textContent = retry; error.hidden = false; }
+      input.oninput = () => { error.hidden = true; input.removeAttribute('aria-invalid'); };
       dialog.querySelector('form').onsubmit = event => {
         event.preventDefault();
         event.stopPropagation();
+        if (!authenticatorCode(input.value)) {
+          error.textContent = invalid;
+          error.hidden = false;
+          input.setAttribute('aria-invalid','true');
+          input.focus();
+          input.select();
+          return;
+        }
         dialog.close('verify');
       };
-      dialog.querySelector('button[value=cancel]').type = 'button';
       dialog.querySelector('button[value=cancel]').onclick = () => dialog.close('cancel');
       dialog.onclose = () => {
-        const code = dialog.returnValue === 'verify' ? dialog.querySelector('input').value : null;
+        const code = dialog.returnValue === 'verify' ? authenticatorCode(input.value) : null;
         setContents(dialog);
         dialog.remove();
         resolve(code);
@@ -552,11 +574,20 @@ const Cloud = (() => {
     }, token);
     const route = '/auth/v1/factors/' + encodeURIComponent(factor.id);
     try {
-      const code = await askCode(fresh ? factor.totp.secret : null);
-      if (!/^\d{6}$/.test(code?.trim() || '')) throw new Error('Authenticator verification cancelled. Sign in again.');
-      const challenge = await request(c, route + '/challenge', {}, token);
-      const elevated = await request(c, route + '/verify', {challenge_id:challenge.id, code:code.trim()}, token);
-      remember(c, elevated);
+      const retry = 'That code was invalid or expired. Enter the next six-digit code from your app.';
+      for (let attempt=0; attempt<3; attempt++) {
+        const code = await askCode(fresh ? factor.totp.secret : null, attempt ? retry : '');
+        if (!code) throw new Error('Two-step verification cancelled.');
+        const challenge = await request(c, route + '/challenge', {}, token);
+        try {
+          const elevated = await request(c, route + '/verify', {challenge_id:challenge.id, code}, token);
+          remember(c, elevated);
+          return;
+        } catch (err) {
+          if (err.status===429 || !['mfa_verification_failed','mfa_challenge_expired'].includes(err.code)) throw err;
+          if (attempt===2) throw new Error('Check your phone’s automatic time setting and try again with a fresh code.');
+        }
+      }
     } catch (err) {
       if (fresh) await request(c, route, null, token, 'DELETE').catch(() => {});
       throw err;
@@ -2756,7 +2787,7 @@ function render(){
  $('#view').innerHTML=route==='home'?(family()?portal():dashboard()):['academics','attendance','timetable'].includes(route)?studyPage(route,p):['finance','accounts','payroll'].includes(route)?financePage(route,p):route==='leadership'?leadership14():route==='reports'?reports():route==='settings'?settingsPage():recordsPage(route,p);
  if(route==='academics'&&user.role==='teacher'&&$('#teacherCard'))study.fetchTeacherCard();
  if(route==='home'&&user.passwordOnly&&isAdmin()){
-   $('#view').insertAdjacentHTML('afterbegin','<aside id="mfaReminder" class="panel pad bar between securityReminder"><div><strong>Protect your school account</strong><p class="small muted">Use an authenticator code as well as your password.</p></div>'+action('secure','Set up two-step verification','KeyRound','btn small')+'</aside>');
+   $('#view').insertAdjacentHTML('afterbegin','<aside id="mfaReminder" class="panel pad bar between securityReminder"><div><strong>Protect your school account</strong><p class="small muted">Two-step verification is optional. You can turn it on anytime in Settings.</p></div>'+action('secure','Set up two-step verification','KeyRound','btn small')+'</aside>');
  }
  if(route==='home'&&!family())runFigures();
  document.title=pageName(route)+' · Angeda Stars';
@@ -4647,17 +4678,16 @@ async function memberPanel() {
       });
       find('#memberSubjects').innerHTML=boxes.join('')||'<p class="muted small">Select a class to choose subjects.</p>';
     }
+    find('#memberFactor').innerHTML=check('mfa','yes','Require an authenticator for this account',v.requireMfa)+
+      '<p class="muted small">'+(record?.enrolled?'This member already uses an authenticator. Clearing this box keeps it active.':'Leave this unchecked to let the member choose two-step verification in Settings.')+'</p>';
     function links() {
       const kind=role.value;
-      const force=['admin','director','head','deputy','nurse','bursar'].includes(kind);
+      const sensitive=['admin','director','head','deputy','nurse','bursar'].includes(kind);
       const login=find('#memberLogin');
       if(login){
         if(!kind||kind==='learner')setContents(login);
         else if(!login.firstChild)login.innerHTML='<div class="stack">'+memberLoginFields(v,true)+'</div>';
       }
-      find('#memberFactor').innerHTML=check('mfa','yes','Require an authenticator code',force||v.requireMfa)+
-        '<p class="muted small">'+(force?'This role requires an authenticator at sign-in.':record?.enrolled?'An enrolled authenticator remains active in Supabase.':'When required, the user sets up their authenticator at sign-in.')+'</p>';
-      form.elements.mfa.disabled=force;
       const box=find('#memberLinks');
       if(kind==='teacher') {
         box.innerHTML=group('Assigned classes',db.classes.filter(c=>!sampleRow(c)).map(c=>check('classes',c.id,c.name,v.classIds?.includes(c.id))).join('')||'<p>Create a class first.</p>')+
@@ -4667,7 +4697,7 @@ async function memberPanel() {
         box.innerHTML='<p class="muted">'+(kind==='learner'?'Choose this learner’s own record. They will sign in with the student ID on that record and their password.':'Verify each guardian relationship before granting access.')+'</p>'+
           '<input type="search" id="memberStudentSearch" placeholder="Find a student or admission number" aria-label="Find student">'+
           group('Linked students',db.students.filter(s=>!sampleRow(s)).sort(byName).map(s=>check('students',s.id,studentLabel(s),v.studentIds?.includes(s.id),kind==='learner'?'radio':'checkbox')).join('')||'<p>Register a student first.</p>');
-      } else box.innerHTML=force?'<p class="muted">This role can manage accounts and access confidential school, clinic and payroll records.</p>':'';
+      } else box.innerHTML=sensitive?'<p class="muted">This role gives access to confidential school records. We recommend two-step verification.</p>':'';
     }
     links();
     form.onchange=e=>{
@@ -4721,7 +4751,7 @@ async function memberPanel() {
       ...(['parent','learner'].includes(v.role)?[['Students',v.studentIds.map(id=>{
         const s=byId('students',id);return s?studentLabel(s):id;
       }).join(', ')]]:[]),
-      ['Authenticator',v.requireMfa||v.enrolled||['admin','director','head','deputy','nurse','bursar'].includes(v.role)?'Required':'Optional']
+      ['Authenticator',v.requireMfa?'Required':draft?.enrolled?'Already enabled':'Optional']
     ];
     if(action==='create'){
       const summary='<div class="panel pad stack loginIdentity">'+details.map(([k,val])=>'<div class="bar between"><span class="muted small">'+esc(k)+'</span><strong>'+esc(val)+'</strong></div>').join('')+'</div>';
@@ -4948,6 +4978,7 @@ async function dispatch(code){
  case 'loginhelp':modal('Sign-in help',`<div class="notice stack">
  <h3>Signing in</h3><p>Students must enter the student ID on their school record and their password. Email and phone sign-in are unavailable for students.</p><p>Parents and staff use their school ID, registered phone number or existing email with their password. Ugandan mobile numbers can start with 07 or +2567. Ask the school office for your ID or to update a phone number.</p>
  <div>${action('probe','Check connection','Cloud')}<p id="connectionStatus" role="status"></p></div>
+ <h3>Do I need an authenticator?</h3><p>Two-step verification is optional unless you have enabled it or the school requires it for your individual account. To set it up, choose Settings → Two-step verification. Enter the long setup key in your authenticator app. Enter the six-digit code from that app here.</p>
  <h3>Forgot your password or lost your authenticator?</h3><p>After verifying your identity, the school administrator can reset a forgotten password. This leaves two-step verification in place. Contact the school office in Nakawuka for help with an authenticator. To change your own password, sign in and open Settings → Change password. Never share a password, setup key or verification code.</p>
  <h3>Missing a class or student?</h3><p>Ask the administrator to verify your role and any class or pupil links under Settings → Manage access.</p>
  ${action('close','Back to sign in','ChevronLeft','btn primary')}</div>`);break;

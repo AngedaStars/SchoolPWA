@@ -43,7 +43,7 @@ Use **Need help? → Check connection** to test the GitHub Pages site without si
 
 ## School accounts
 
-1. On the approved production host, open **Need help? → Check connection**, then sign in and check the school profile, term and classes. Enable **Settings → Two-step verification**. The session ends after 20 minutes of inactivity. Always sign out on a shared device.
+1. On the approved production host, open **Need help? → Check connection**, then sign in and check the school profile, term and classes. You can add an authenticator under **Settings → Two-step verification**. The session ends after 20 minutes of inactivity. Always sign out on a shared device.
 2. Verify the member’s identity, email ownership and access to the requested records. Within 30 minutes of signing in, the administrator can open **Settings → Manage access → Create member**. For an existing confirmed sign-in, use **Grant access**. A register entry alone does not provide access.
 3. Check the role, classes, subjects and linked children. Select **Review access**. For a new sign-in, choose **Generate a unique password automatically** or **Choose a password myself**. Give the member their password privately while the result is visible. It cannot be retrieved later.
 4. Members can choose **Settings → Change password** at any time. Replace temporary passwords promptly. The app requires at least six characters for teachers and pupils and twelve for other roles. [Supabase password rules](https://supabase.com/docs/guides/auth/password-security) may require more.
@@ -51,7 +51,9 @@ Use **Need help? → Check connection** to test the GitHub Pages site without si
 
 ### Member sign-in
 
-Students sign in only with the student ID on their linked record and their password. An administrator can check the ID under **Students**. If the ID changes, give the student the new ID before they sign in again. Staff and parents can use their school sign-in ID, registered phone number or existing email with their usual password. Two-step verification still applies.
+Students sign in with the student ID on their linked record and their password. An administrator can check the ID under **Students**. If the ID changes, give the student the new ID before they sign in again. Staff and parents can use their school sign-in ID, registered phone number or existing email with their usual password.
+
+Two-step verification is optional by default for every role. A code is required once you have enabled it or if the school specifically requires it for your account. During setup, enter the long private key in your authenticator app. In the portal, type or paste the current six-digit code from that app. Spaces and hyphens are accepted. Keep your setup key private.
 
 In **Settings → Manage access**, an administrator can look up an ID and use **Sign-in details** to change it or register a phone number. Use **Sample accounts** for fictional members. Verify the number belongs to one person. Leave shared numbers blank and clear old numbers when they change. The portal accepts local Ugandan and international formats. A contact number on a school record does not automatically become a sign-in number.
 
@@ -71,7 +73,7 @@ For class teacher printing, use one active teaching record in **Teachers & staff
 
 Public applications are available from **Apply for admission**. In the school profile, set **Online admissions** to **Paused** to stop intake. Review guardian details, supporting documents and class placement in **Students → Applications** before admitting a pupil. A submission creates a pending application only. The form shows the names of real classes. Check that these names do not contain personal information. Keep real submissions on an approved production origin.
 
-Administrators, directors, heads, deputies, nurses and bursars must set up an authenticator at sign-in. Enrol on a trusted device and keep the setup key private. Verify the project owner's recovery arrangements before rolling out staff access. Never share an account to complete an approval.
+We recommend two-step verification for anyone who can access confidential records. In **Manage access**, leave **Require an authenticator for this account** unchecked for optional setup. Clearing the checkbox keeps an already verified authenticator active. Verify the project owner's recovery arrangements before rolling out staff access. Never share an account to complete an approval.
 
 - A different director reviews fee relief and reversals. If only one director is available, an administrator or bursar should submit requests.
 - Payroll needs a preparer, an independent director and a separate paying bursar. A purchase needs four distinct people to request, approve, receive and record payment. Verify approved rates and opening balances independently. The portal records payments already made.
@@ -105,6 +107,7 @@ Maintainers can use Node.js 20 or later for the following offline checks. Run th
 node tools/refresh-assets.cjs
 node --check docs/app.js
 node --check docs/sw.js
+node tools/check-signin.cjs
 node tools/check-pages.cjs docs
 ```
 
