@@ -87,8 +87,30 @@ for(const name of ['app.js','app.css','index.html','sw.js','app.webmanifest','_h
   const source=String(files.get(name)||'');
   for(const [match] of source.matchAll(/https?:\/\/[a-z0-9.\-]+(?::[0-9]+)?/gi))
     assert(origins.has(match),'Review external address in '+name);
-  if (name==='index.html'||name==='_headers')
-    assert(source.includes('connect-src '+service[1]+';'), 'Network policy must match the school project in '+name);
+  if(name==='index.html')
+    assert(source.includes('connect-src '+service[1]+';'), 'The page must only connect to the school project.');
+  if(name==='_headers'){
+    // The worker needs to revalidate the public launch page on its own origin.
+    // The document also enforces its narrower meta policy.
+    assert(source.startsWith('/*\n'),'The production headers must cover the entire website.');
+    const fields=new Map(source.trim().split('\n').slice(1).map(line=>{
+      const match=line.match(/^\s+([\w-]+):\s+(.+)$/);
+      assert(match,'Invalid production header');
+      return [match[1].toLowerCase(),match[2]];
+    }));
+    const csp=fields.get('content-security-policy')||'';
+    const directives=csp.split(';').map(s=>s.trim());
+    for(const expected of ["default-src 'none'","script-src 'self'","object-src 'none'",
+      "frame-ancestors 'none'","base-uri 'none'","form-action 'none'","connect-src 'self' "+service[1]])
+      assert(directives.includes(expected),'Check security directive '+expected);
+    assert.equal(fields.get('x-content-type-options'),'nosniff');
+    assert.equal(fields.get('x-frame-options'),'DENY');
+    assert.equal(fields.get('referrer-policy'),'no-referrer');
+    assert.match(fields.get('cache-control')||'',/\bno-cache\b/);
+    assert.match(fields.get('strict-transport-security')||'',/^max-age=31536000$/);
+    assert.equal(fields.get('cross-origin-opener-policy'),'same-origin');
+    assert.equal(fields.get('cross-origin-resource-policy'),'same-origin');
+  }
 }
 const build=createHash('sha256').update(html+files.get('app.webmanifest').toString()).digest('hex').slice(0,16);
 assert(String(files.get('sw.js')).startsWith('// Build '+build+'.'),'Refresh the service worker version with tools/refresh-assets.cjs');
