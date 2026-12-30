@@ -1274,8 +1274,9 @@ function policy(which){
  <p>Use passkeys only on a personal device. Your device may check your face, fingerprint or PIN. The school receives a public credential and verification result. It stores the credential identifier, public key, name and registration details. The school does not receive your fingerprint, facial scan or PIN.</p>
  <p>For attendance, a registered passkey and a short-lived register code confirm a check-in. The school records your attendance and keeps the activity in its history. A check-in alone cannot prove physical presence. Staff can also mark attendance manually. You can remove a passkey under Settings and continue using your password.</p>
  <h3>Angeda StarBot</h3>
- <p>StarBot uses a public school guide and study tools. It cannot search your school records. Do not include personal details or secrets. The chat stays on this page until you clear it, leave or sign out. Closing the panel keeps it open for later in this session. General questions can use the browser’s on-device AI on supported devices. Answers may contain mistakes.</p>
+ <p>StarBot uses a public school guide and study tools. It cannot search your school records. Do not include personal details or secrets. The chat stays on this page until you clear it, leave or sign out. Closing the panel keeps it open for later in this session. Your questions and replies are processed on this device. You may use built-in browser AI or choose to download a language model. Downloads from jsDelivr and Hugging Face expose normal connection information, such as your IP address, to those file hosts. No chat text or school account details go to them. AI answers may contain mistakes.</p>
  <p>Account memory is off by default. If you turn it on, the school stores your reply preference and up to six recent topic labels for your account. It stores no chat transcript. Use Chat settings to clear the current chat or forget saved topics and switch memory off.</p>
+ <p>Only program and model files are cached for downloaded AI. They can be used by others on this browser. Choose Chat settings → Remove downloads to delete them.</p>
  <h3>Admission enquiries</h3><p>Guardians can apply without a school account. We keep application details for review, log uploads and access to private scans, and use a temporary masked network identifier to limit repeated applications. Contact the school to correct an application, ask about retention or request deletion. No applicant receives a sign-in or pupil record automatically.</p>
  <h3>Children and sensitive information</h3>
  <p>We receive information from pupils, guardians and authorised school staff. Adults should explain this notice to children in age-appropriate language. The school must identify the lawful reason for each use, obtain parental or guardian permission where required and limit sensitive details to what is necessary. Contact us about optional information or withdrawal of consent. Missing essential details may prevent enrolment, safe care or access to a service.</p>
@@ -1418,7 +1419,7 @@ const starChat=(()=>{
      if(!controller)controller=mod.mount(panel,signed?options=>{
        if(at!==version||!user||mode!=='cloud')throw Error();
        return Cloud.assistantOptions(options);
-     }:null,close);
+     }:null,close,{assets:$('link[rel="star-assets"]').href,engine:$('link[rel="star-engine"]').href});
      button.setAttribute('aria-expanded','true');button.setAttribute('aria-label','Close Angeda StarBot');
      panel.hidden=false;
      window.visualViewport?.addEventListener('resize',size);

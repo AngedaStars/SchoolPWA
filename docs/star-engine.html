@@ -1,0 +1,45 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-czmv5QHsXSGHbgo4X2I1+empGllzuNUPdtXauHgyLCs=' blob: 'wasm-unsafe-eval'; script-src-attr 'none'; worker-src blob:; connect-src blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer"><title>StarBot private workspace</title></head><body><script>'use strict';
+// Opaque origin. All network connections are blocked. Only a private MessagePort
+// from the parent can pass validated model blobs and inference jobs.
+window.onmessage=async event=>{
+ if(self===parent||event.source!==parent||event.ports.length!==1||!Array.isArray(event.data))return;
+ window.onmessage=null;
+ const port=event.ports[0],silent=()=>{},fail=()=>port.postMessage({state:'error'});
+ let busy=false;
+ try{
+   const [js,wasm,gguf]=event.data;
+   if(!WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0])))throw Error();
+   // The pinned single-thread runtime emits a self-contained classic script.
+   // Module workers can fail in an opaque frame even for a local blob.
+   const LocalWorker=window.Worker;
+   window.Worker=class extends LocalWorker{
+     constructor(url){
+       if(!String(url).startsWith('blob:'))throw Error();
+       super(url);
+     }
+   };
+   const {Wllama}=await import(URL.createObjectURL(js));
+   const model=new Wllama({'single-thread/wllama.wasm':URL.createObjectURL(wasm)},{
+     suppressNativeLog:true,logger:{debug:silent,log:silent,warn:silent,error:silent}
+   });
+   await model.loadModel([gguf],{n_ctx:1536,n_batch:128,n_threads:1});
+   port.onmessage=async e=>{
+     if(busy||typeof e.data!=='string'||e.data.length>3200)return fail();
+     busy=true;
+     try{
+       const tokens=await model.tokenize(e.data,true);
+       if(tokens.length>1260){port.postMessage({state:'length'});return}
+       const text=await model.createCompletion(e.data,{
+         nPredict:228,useCache:false,sampling:{temp:0.48,top_p:0.9,top_k:35,penalty_repeat:1.1},
+         onNewToken:(_id,_piece,output,{abortSignal})=>{
+           if(output.includes('<|')||output.length>1700)abortSignal();
+         }
+       });
+       port.postMessage({state:'answer',text:text.split('<|')[0].trim()});
+     }catch{fail()}finally{busy=false}
+   };
+   port.postMessage({state:'ready'});
+ }catch{fail()}
+};</script></body></html>

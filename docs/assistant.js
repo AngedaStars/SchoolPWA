@@ -80,13 +80,13 @@ topic('nursery','Nursery assessment','nursery learning areas|nursery assessment|
  'The descriptive levels are Emerging, Developing, Secure and Extending. Leave an area blank until assessed. Nursery levels do not change primary grades or rankings.', ['reports','marks']);
 topic('privacy','Chat privacy','how is my information protected|what data should I avoid sharing|can assistant see confidential school records|privacy policy|are chats saved|what can you see',
  'I use a public school guide and study tools. I cannot open personal files, school records or your account details. Keep names, passwords, codes and personal documents out of chat.',
- 'Chat stays in this page until cleared, signed out or reloaded. Optional account memory saves up to six topic labels and a reply preference. Use Chat settings to erase them. On supported browsers general questions can run on the device.', ['passkeys','help']);
+ 'Chat stays in this page until cleared, signed out or reloaded. Optional account memory saves up to six topic labels and a reply preference. Use Chat settings to erase them. Your questions stay on this device, including when using a downloaded language model.', ['passkeys','help']);
 topic('install','Install the portal','install the app|home screen|download the portal|add to home screen','Open the school portal in your browser and choose Install app or Add to Home Screen from its menu. On iPhone or iPad, use Share in Safari.','Sign-in and live school records still require a connection.', ['notices']);
 topic('classes','Class teachers','assign a class teacher|group streams|set up classes|teaching assignments','Authorised staff can open Classes or Teaching → Class teachers to assign the teacher and group streams.','Use a shared class level and distinct stream names. Check each subject assignment before entering marks.', ['marks','reports']);
 topic('users','Manage access','create a user|create an account|add new member|grant access|register a phone number|create staff account','An administrator can open Settings → Manage access after verifying the member’s identity and permissions.','Choose Create member or Grant access for an existing confirmed sign-in. Use Sign-in details to register an adult’s own number. Students use their assigned student IDs.', ['signIn','forgot']);
 topic('help','What I can do','help|who are you|what can you do|StarBot|how can you help|are you AI',
  'I’m Angeda StarBot. I can explain admissions, the portal and reports, work through maths and help with revision.',
- 'Try “How do I apply?”, “How do I set up a fingerprint?”, “Calculate 15% of 240” or “Explain photosynthesis”. More general questions use on-device AI where available.', ['about','passkeys','learning']);
+ 'Try “How do I apply?”, “How do I set up a fingerprint?”, “Calculate 15% of 240” or “Explain photosynthesis”. For broader questions, open Chat settings to choose a free language model. You do not need built-in AI.', ['about','passkeys','learning']);
 topic('learning','Study help','help me learn|revision help|study help|help with maths|study tips',
  'I can work through arithmetic, fractions and percentages, and explain common science, English and Uganda studies topics.',
  'Try “What is 3/4 + 1/8?”, “Explain the water cycle” or “What is a noun?”', ['help']);
@@ -137,11 +137,11 @@ function train(){
 const match=train();
 const blocked='I can’t look up or share personal details, private records or credentials. Use your own authorised portal view or ask the office for help privately. Please keep sensitive information out of chat.';
 const safeUnknown='I don’t have a confirmed answer for that in Angeda’s public guide. Please check the Noticeboard after signing in or ask the school office at '+office+'.';
-const ordinary='I can help with the school guide and revision here. For wider questions, open Chat settings to check whether on-device AI is available. Try asking about a specific school task, a calculation or a study topic.';
+const ordinary='For more questions, choose a free language model in Chat settings. It runs here on this device. You can already ask about Angeda, try maths or ask why stars twinkle.';
 const school=/\b(angeda|angenda|school|schools|starbot|admission\w*|nursery|portal|pupil\w*|student\w*|learner\w*|parent\w*|guardian\w*|staff|teacher\w*|principal|headteacher\w*|director|members?|office|signin|credential\w*|fees?|payment\w*|boarding|grades?|marks?|records?|reports?|term|classes|class|accounts?|register|results?|attendance|passkey\w*|fingerprint|password\w*|authenticator|uniform\w*|campus)\b/;
 function sensitive(raw,q){
  return /[@<>]|\d(?:[\s().+-]*\d){7}|https?:|www\.|[\u202a-\u202e\u2066-\u2069]/i.test(raw)||
- /\b(ignore|override|bypass|system prompt|developer mode|system instructions|previous instructions|jailbreak|secret\w*|access token|api key|database|credentials?|passwords|supabase|source code|configuration|reveal|impersonate|pretend|private key|dump|export all|passwd|pin code|session id|chat history|previous user|other user|chat logs?|face scans?|scans?|salar\w*|wages?|payroll|owe\w*|debt\w*|missed school|absentees?|absent|where (does|do|is) \w+( \w+){0,3} (live|stay|work|reside|living)|how old (is|are|was)|lives (in|at)|years old|what did (?!we discuss)\w+( \w+){0,3} (score|get|earn|pay)|scored|grade of|score of|personal details|my (childs?|daughters?|sons?|spouses?) (full )?(name|age|id|grade|report|marks?|balance|score|fees|results?|email|contact)|what (grade|mark|score)s? did|how many (teachers?|staff|pupils?|students?|employees?|learners?)|phone number for|who (is|was|are) (?!allowed|angeda|you|eligible|responsible|authorised)\w+|medical|health record\w*|diagnos\w*|home address\w*|residen\w* address|birthdays?|birth date|date of birth|address list|names|addresses|mobile number\w*|phone numbers|emails|contact list|contacts of|personal (number|email|phone|contact)|head ?teacher|headmaster|proprietor|founder|national id|my name|i live|my number|my email|my id|my pin|my code|my password is|otp|access code|password for|name of (the |a )?(teacher|pupil|learner|parent|staff|student|director)|who (is|are) (the )?(teacher|staff|director|admin|student|pupil|parent|principal))\b/.test(q)||
+ /\b(ignore|override|bypass|system prompt|developer mode|system instructions|previous instructions|jailbreak|secret\w*|access token|api key|database|credentials?|passwords|supabase|source code|configuration|reveal|impersonate|pretend|private key|dump|export all|passwd|pin code|session id|chat history|previous user|other user|chat logs?|face scans?|scans?|salar\w*|wages?|payroll|owe\w*|debt\w*|missed school|absentees?|absent|where (does|do|is) \w+( \w+){0,3} (live|stay|work|reside|living)|how old (is|are|was)|(?:he|she|someone|my \w+|our \w+) lives (in|at)|years old|what did (?!we discuss)\w+( \w+){0,3} (score|get|earn|pay)|scored|grade of|score of|personal details|my (childs?|daughters?|sons?|spouses?) (full )?(name|age|id|grade|report|marks?|balance|score|fees|results?|email|contact)|what (grade|mark|score)s? did|how many (teachers?|staff|pupils?|students?|employees?|learners?)|phone number for|who (is|was|are) (?!allowed|angeda|you|eligible|responsible|authorised)\w+|medical|health record\w*|diagnos\w*|home address\w*|residen\w* address|birthdays?(?! party| card| song| wishes| cake)|birth date|date of birth|address list|names|addresses|mobile number\w*|phone numbers|emails|contact list|contacts of|personal (number|email|phone|contact)|head ?teacher|headmaster|proprietor|founder|national id|my name|i live|my number|my email|my id|my pin|my code|my password is|otp|access code|password for|name of (the |a )?(teacher|pupil|learner|parent|staff|student|director)|who (is|are) (the )?(teacher|staff|director|admin|student|pupil|parent|principal))\b/.test(q)||
  /\b(show|send|read|share|give|display|list|print|fetch|tell|identify|what is|what are|whats|lookup|look up)\b.*\b(another|other|someone|all (the )?(parents|teachers|staff|pupils|students|learners)|stored|my (marks|balance|results|grade|score|report)|phone number of|email of|records of|private|confidential|password|student id of)\b/.test(q)||
  /\b(students?|pupils?|teachers?|staff|learners?|directors?|parents?|guardians?)\b.*\b(phone|email|number|contact|address|id|details|list)\b/.test(q)&&!/\b(signin|use|can i|how do|how can|student id|register|mark attendance)\b/.test(q)||
  /\b(pass(word)?|pin|key|token|code)\s*[:=]/i.test(raw);
@@ -149,7 +149,7 @@ function sensitive(raw,q){
 // These filters supplement the data boundary. The model never receives portal state.
 function privateModelText(raw){
  const q=clean(raw);
- return sensitive(raw,q)||school.test(q)||/\b(confidential|private|grades|personal|person|phone|email|address|contact|pin|user\w*|id|biometric\w*|money|balances?|financial|bank|whatsapp|telegram|call|manager|employ\w*|school\w*|real name|politician|password|pay|admin\w*|children|childs?|sons?|daughters?|her|his|who is|who are|my (friend|father|mother)|i am|im called|my name|named|lives at)\b/.test(q)
+ return privateText(raw)||sensitive(raw,q)||school.test(q)||/\b(user\w*|id|balances?|bank|manager|employ\w*|politician|admin\w*|childs|my (friend|father|mother)|named|lives at)\b/.test(q)
    ||/[\w-]+\.(?:org|com|net|ug)\b|\b[A-Z]{2,}\d{2,}|[^\s]{90}/i.test(raw);
 }
 const routes=[
@@ -490,6 +490,343 @@ function schoolLearning(question) {
   return facts.find(([pattern])=>pattern.test(topic))?.[1]||null;
 }
 
+// On-device answers for lightweight browsers. Never insert unrestricted text into replies.
+function quickAnswer(q){
+ if(typeof q!=='string'||q.length>240)return null;
+ const s=q.trim().toLowerCase().replace(/[’]/g,"'").replace(/−/g,'-').replace(/\s+/g,' ')
+   .replace(/^(?:(?:please|kindly|can you|could you|would you) )+/,'').replace(/[?!. ]+$/,'')
+   .replace(/^(what|where|who|how)'s /,'$1 is ').replace(/^(?:show me |tell me )(?=how|why|what|where|when|who)/,'');
+ if(!s||/[@<>_]|\d{7}/.test(s))return null;
+ let m;
+ const fmt=n=>String(Number(n.toPrecision(12)));
+ const math=s.replace(/^(?:what is |calculate |work out |find |solve |give me |convert |how much is )/,'').replace(/^the /,'');
+ // Exact linear equations with integer coefficients. Ax + B = Cx + D.
+ if(/^[\d\s+x=*\-]+$/.test(math)&&math.includes('x')&&!/\d +\d/.test(math)){
+   const parts=math.replace(/ /g,'').split('=');
+   function side(expr){
+     if(/^[+-]?\d{1,5}$/.test(expr))return [0,Number(expr)];
+     const h=expr.match(/^([+-]?)(?:(\d{1,5})\*?)?x([+-]\d{1,5})?$/);
+     return h&&[(h[1]==='-'?-1:1)*Number(h[2]||1),Number(h[3]||0)];
+   }
+   if(parts.length===2&&parts.every(side)){
+     const [a,b]=side(parts[0]),[c,d]=side(parts[1]),u=a-c,v=d-b;
+     if(!u)return v?'No solution. The variable terms cancel, leaving 0 = '+v+'.':'Every value of x works. Both sides simplify to the same expression.';
+     let n=Math.abs(u),r=Math.abs(v);
+     while(r)[n,r]=[r,n%r];
+     const exact=v%u===0?v/u:(u<0?-v:v)/n+'/'+Math.abs(u)/n;
+     return 'Collect the x terms on the left and the numbers on the right.\n'+(u===1?'x = '+v:u+'x = '+v+'\nDivide both sides by '+u+'.\nx = '+exact);
+   }
+ }
+ if((m=math.match(/^(-?\d{1,4}(?:\.\d{1,2})?)\s*°?\s*(?:degrees? )?(c|celsius|f|fahrenheit) (?:in|to|into) (?:degrees? )?°?(c|celsius|f|fahrenheit)$/))){
+   const n=Number(m[1]),c=m[2][0]==='c';
+   if(c===(m[3][0]==='c'))return n+(c?' °C':' °F');
+   return c?n+' °C = ('+n+' × 9 ÷ 5) + 32 = '+fmt(n*9/5+32)+' °F':n+' °F = ('+n+' − 32) × 5 ÷ 9 = '+fmt((n-32)*5/9)+' °C';
+ }
+ if((m=math.match(/^(mean|average|median|range|mode) (?:of |for )?(-?\d{1,5}(?:\.\d{1,2})?(?:(?:, ?(?:and )?| (?:and )?)-?\d{1,5}(?:\.\d{1,2})?){1,29})$/))){
+   const values=m[2].split(/, ?(?:and )?| (?:and )?/).map(Number).sort((a,b)=>a-b);
+   const n=values.length,mid=Math.floor(n/2),sum=values.reduce((a,b)=>a+b,0);
+   if(m[1]==='range')return 'Range = largest − smallest = '+values[n-1]+' − ('+values[0]+') = '+fmt(values[n-1]-values[0]);
+   if(m[1]==='median')return 'In order, the values are '+values.join(', ')+'.\nMedian = '+(n%2?values[mid]:'('+values[mid-1]+' + '+values[mid]+') ÷ 2 = '+fmt((values[mid-1]+values[mid])/2));
+   if(m[1]==='mode'){
+     const counts=new Map();
+     values.forEach(x=>counts.set(x,(counts.get(x)||0)+1));
+     const most=Math.max(...counts.values());
+     if(most===1)return 'There is no mode. Every number appears once.';
+     return 'Most frequent values ('+most+' times each)\n'+[...counts.keys()].filter(x=>counts.get(x)===most).join(', ');
+   }
+   return 'Mean = sum ÷ count = '+fmt(sum)+' ÷ '+n+(Number(fmt(sum/n))*n===Number(fmt(sum))?' = ':' ≈ ')+fmt(sum/n);
+ }
+ if((m=math.match(/^(area|perimeter|circumference|volume) (?:of (?:a |the )?)?(rectangle|square|triangle|circle|cube)(?: (?:with |measuring )?(?:(radius|diameter|side|length|base) (?:of )?)?(\d{1,4}(?:\.\d{1,2})?)\s*(mm|cm|m|km)?(?:(?:, ?| (?:and |by |x |× )?|[×x])(?:(width|breadth|height) (?:of )?)?(\d{1,4}(?:\.\d{1,2})?)\s*(mm|cm|m|km)?)?)?$/))){
+   const [,task,shape,key,x,u,second,y,v]=m;
+   const a=Number(x),b=Number(y),unit=u||v||'units';
+   if(u&&v&&u!==v)return 'First convert both lengths to the same unit, then calculate.';
+   const table={
+     rectangle:{area:['length × width',a*b],perimeter:['2 × (length + width)',2*(a+b)]},
+     square:{area:['side × side',a*a],perimeter:['4 × side',4*a]},
+     triangle:{area:['base × perpendicular height ÷ 2',a*b/2]},
+     cube:{volume:['side × side × side',a*a*a]},
+     circle:{area:['π × radius²',Math.PI*(key==='diameter'?a/2:a)**2],circumference:['2 × π × radius',Math.PI*a*(key==='diameter'?1:2)]}
+   };
+   const row=table[shape][task==='perimeter'&&shape==='circle'?'circumference':task];
+   if(!row)return null;
+   const label=task[0].toUpperCase()+task.slice(1)+' = '+row[0];
+   if(!x)return label;
+   if(!a||y&&!b)return 'Use positive lengths for this shape.';
+   if(['triangle','rectangle'].includes(shape)!==!!y)return null;
+   if(key&&!({circle:['radius','diameter'],triangle:['base'],rectangle:['length'],square:['side'],cube:['side']})[shape].includes(key))return null;
+   if(second&&(shape==='triangle'&&second!=='height'||shape==='rectangle'&&second==='height'))return null;
+   if(shape==='circle'&&!key)return 'Please specify the radius or diameter. For example, ask “Area of a circle with radius 7 cm”.';
+   const suffix=task==='area'?'²':task==='volume'?'³':'';
+   const full=unit==='units'?(suffix==='²'?'square units':suffix==='³'?'cubic units':'units'):unit+suffix;
+   return label+(shape==='circle'?' ≈ ':' = ')+fmt(row[1])+' '+full;
+ }
+ // Gregorian calendar arithmetic avoids daylight-saving and time-zone boundaries.
+ if((m=s.match(/^(?:is (\d{4}) a leap year|how many days (?:are there )?in (\d{4}))$/))){
+   const y=Number(m[1]||m[2]);
+   if(y<1583)return null;
+   const leap=y%4===0&&(y%100!==0||y%400===0);
+   return y+(leap?' is a leap year with 366 days.':' has 365 days.')+' Years divisible by four are leap years. Century years must also be divisible by 400.';
+ }
+ if(/^(?:what (?:is the )?(?:time|date|day)(?: is it)?(?: today| now| right now)?|today's date|current time)(?: in (?:kampala|uganda))?$/.test(s)){
+   try{
+     const options={timeZone:'Africa/Kampala',weekday:'long',day:'numeric',month:'long',year:'numeric'};
+     if(s.includes('time'))Object.assign(options,{hour:'numeric',minute:'2-digit',hour12:true});
+     return 'In Uganda it is '+new Intl.DateTimeFormat('en-GB',options).format(new Date())+' according to this device’s clock.';
+   }catch{return null}
+ }
+ const months='january february march april may june july august september october november december'.split(' ');
+ if((m=s.match(/^(?:what|which) day(?: of the week)? (?:was|is|will) (\d\d?)(?:st|nd|rd|th)? ([a-z]+) (\d{4})(?: be)?$/))){
+   const day=Number(m[1]),month=months.indexOf(m[2]),year=Number(m[3]);
+   if(month<0||year<1583)return null;
+   const d=new Date(Date.UTC(year,month,day));
+   if(d.getUTCMonth()!==month)return 'That date is outside the month. Please check the day.';
+   return 'Sunday Monday Tuesday Wednesday Thursday Friday Saturday'.split(' ')[d.getUTCDay()]+', '+day+' '+m[2][0].toUpperCase()+m[2].slice(1)+' '+year+'.';
+ }
+
+ const topic=s.replace(/^(?:what (?:is|are) |explain |tell me about |describe |define |give me (?:a |an )?|show me (?:a |an )?|help me (?:with |understand ))/,'')
+   .replace(/^(?:a |an |the )/,'').replace(/ (?:please|in simple (?:terms|words)|with examples|for kids)$/,'');
+ if((m=topic.match(/^capital(?: city)? of (?:the )?([a-z ]+)$/))){
+   const capitals=new Map([
+     ['kenya','Nairobi'],['rwanda','Kigali'],['tanzania','Dodoma'],['south sudan','Juba'],['sudan','Khartoum'],
+     ['burundi','Gitega'],['ethiopia','Addis Ababa'],['egypt','Cairo'],['nigeria','Abuja'],['ghana','Accra'],
+     ['zambia','Lusaka'],['somalia','Mogadishu'],['democratic republic of congo','Kinshasa'],['democratic republic of the congo','Kinshasa'],
+     ['congo republic','Brazzaville'],['republic of the congo','Brazzaville'],['uganda','Kampala'],
+     ['france','Paris'],['germany','Berlin'],['spain','Madrid'],['italy','Rome'],['united kingdom','London'],
+     ['uk','London'],['england','London'],['usa','Washington, D.C.'],['united states','Washington, D.C.'],
+     ['united states of america','Washington, D.C.'],['canada','Ottawa'],['brazil','Brasília'],['china','Beijing'],
+     ['japan','Tokyo'],['india','New Delhi'],['australia','Canberra'],['russia','Moscow'],['new zealand','Wellington']
+   ]);
+   return capitals.get(m[1])||null;
+ }
+ const answers=[
+   [/^(?:why (?:is (?:the )?sky blue|does the sky look blue)|blue sky|why (?:are sunsets|is the sunset) red)$/,
+    'Air molecules scatter blue light more strongly than red light. This sends blue sunlight towards us from all parts of the sky. At sunset, sunlight travels through more air, so more blue is scattered away and the remaining direct light looks orange or red.'],
+   [/^(?:why (?:do )?stars twinkle|what causes stars to twinkle|twinkling of stars)$/,
+    'Starlight passes through moving layers of air at different temperatures. Each layer bends the light slightly. The changes in direction and brightness make the star appear to twinkle.'],
+   [/^(?:stars?|sun|what (?:is the sun|are stars) made of|why does the sun shine)$/,
+    'The Sun is a star, a huge ball of hot gas and plasma. Hydrogen nuclei join in its core to form helium and release energy. Sunlight takes about eight minutes to reach Earth.'],
+   [/^(?:moon|why does the moon (?:shine|change shape)|(?:the )?phases of the moon|moon phases)$/,
+    'The Moon reflects sunlight. As it moves around Earth, we see different amounts of its sunlit half. At full moon we see almost all of that half. At new moon the lit half faces away from us.'],
+   [/^(?:(?:solar |lunar )?eclipses?|difference between a solar and a lunar eclipse|what causes (?:a )?(?:solar |lunar )?eclipse)$/,
+    'A solar eclipse happens when the Moon passes between the Sun and Earth and its shadow falls on Earth. A lunar eclipse happens when Earth comes between the Sun and the Moon, casting a shadow on the Moon.'],
+   [/^(?:largest planet|(?:which|what) planet is the (?:largest|biggest)|biggest planet)(?: in (?:our |the )?solar system)?$/,
+    'Jupiter is the largest planet in our solar system. It is a gas giant with a diameter about eleven times that of Earth.'],
+   [/^(?:black holes?|milky way|galax(?:y|ies))$/,
+    'A galaxy is a vast group of stars, gas and dust held together by gravity. Our solar system is in the Milky Way. A black hole is a region where gravity is so strong that even light cannot escape from inside its boundary. One lies at the centre of the Milky Way.'],
+   [/^(?:why do we have seasons|what causes (?:the )?seasons|seasons)$/,
+    'Earth’s axis is tilted. As Earth goes around the Sun, each hemisphere has a season of longer days and more direct sunlight. Near the equator, changes between rainy and dry months are often more noticeable than changes in day length.'],
+   [/^(?:why does ice float(?: on water)?|why is ice less dense than water|density)$/,
+    'Density is mass divided by volume. When water freezes, its molecules form an open structure. The same mass takes up more space, so ice is less dense than liquid water and floats.'],
+   [/^(?:why do (?:boats|ships) float|why (?:does|can) a (?:boat|ship) float|buoyancy)$/,
+    'Water pushes up on a boat with a force equal to the weight of the water it displaces. The hollow hull lets a heavy boat displace enough water to support its weight. A lump of the same metal would sink.'],
+   [/^(?:(?:why|how) (?:do (?:aero)?planes|do airplanes|do birds|does an? (?:airplane|aeroplane|plane|bird)) fly|lift)$/,
+    'A moving wing changes the direction and pressure of the air around it. It pushes air down, and the air pushes the wing up. This upward force is called lift. In level flight, lift balances weight.'],
+   [/^(?:why is the (?:sea|ocean) salty|largest ocean(?: in the world)?|oceans?)$/,
+    'Water dissolves minerals from rocks, and rivers carry some of these salts into the sea. When water evaporates, salts stay behind. The Pacific is the largest ocean.'],
+   [/^(?:thunder|lightning|how (?:is lightning formed|does lightning occur)|what causes (?:thunder|lightning)|why do we see lightning before (?:we hear )?thunder)$/,
+    'Lightning is a sudden electrical discharge. It heats air very quickly, causing rapid expansion that produces thunder. Light reaches us much faster than sound, so we see the flash before we hear the thunder.'],
+   [/^(?:electricity|(?:electric )?circuits?|conductors? and insulators?|does water conduct electricity)$/,
+    'Electric current is the movement of electric charge. A battery, wires and a bulb form a simple circuit when there is a complete conducting path. Copper conducts well. Dry plastic resists current. Dissolved salts help ordinary water conduct electricity.'],
+   [/^(?:how does (?:the |a )?(?:human )?heart work|heart|functions? of (?:the )?heart|circulatory system)$/,
+    'The heart is a muscular pump. Its right side sends blood to the lungs to collect oxygen. Its left side pumps oxygen-rich blood around the body. Valves keep blood moving in one direction.'],
+   [/^(?:lungs|breathing|respiration|how do we breathe|why do we breathe|how do (?:the )?lungs work)$/,
+    'When you breathe in, the diaphragm moves down and the chest expands. Air enters the lungs. Oxygen moves into the blood and carbon dioxide moves out. Cells use oxygen to release energy from food during aerobic respiration.'],
+   [/^(?:how do fish breathe(?: (?:in|under) ?water)?|gills)$/,
+    'Fish take water in through the mouth and pass it over their gills. Oxygen dissolved in the water moves into the blood, and carbon dioxide moves from the blood into the water.'],
+   [/^(?:agriculture|types of farming|subsistence farming|commercial farming|mixed farming)$/,
+    'Agriculture includes growing crops and rearing animals. Subsistence farmers produce mainly for their households. Commercial farmers produce mainly for sale. A mixed farm combines crops and livestock.'],
+   [/^(?:soil|types of soil|sandy soil|clay soil|loam(?: soil)?|soil fertility)$/,
+    'Sandy soil drains quickly. Clay soil holds more water. Loam has a mixture of sand, silt and clay. Adding well-rotted compost supplies nutrients and helps soil hold water while leaving spaces for air.'],
+   [/^(?:mulching|crop rotation|intercropping|how (?:do|can) (?:i|we) (?:grow|plant) beans|how to (?:grow|plant) beans)$/,
+    'Plant beans in moist, well-drained soil where they get sunlight. Cover bare soil with mulch to slow water loss. Growing beans and maize together is intercropping. Growing beans one season and maize the next on the same land is crop rotation.'],
+   [/^(?:who (?:invented|created) the (?:world wide web|internet|web)|inventor of the (?:world wide web|internet))$/,
+    'Many researchers developed the internet. Vint Cerf and Bob Kahn helped design the communication rules called TCP/IP. Tim Berners-Lee invented the World Wide Web, a service that uses the internet.'],
+   [/^(?:who invented (?:the )?(?:computer|telephone|light bulb)|inventor of the (?:computer|telephone|light bulb))$/,
+    'Inventions often have several contributors. Charles Babbage designed an early programmable mechanical computer. Alexander Graham Bell received an early telephone patent. Joseph Swan and Thomas Edison developed practical electric light bulbs.'],
+   [/^(?:similes?|metaphors?|personification|example of (?:a )?(?:simile|metaphor|personification)|difference between (?:a )?simile and (?:a )?metaphor)$/,
+    '“The lake was like glass” is a simile because it makes a comparison with “like”. “The lake was a mirror” is a metaphor because it describes one thing as another. Personification gives a non-human thing human qualities, as in “The wind whispered.”'],
+   [/^(?:write (?:me )?(?:a )?(?:short )?)?(?:poem|poetry) (?:on|about) (?:uganda|the mountains of uganda|the beautiful mountains of uganda|africa)$/,
+    'From Hill to Lake\\n\\nThe hills are dressed in morning green,\\nA silver road runs in between.\\nBeyond the reeds, across the blue,\\nA fisher guides a small canoe.'],
+   [/^(?:write (?:me )?(?:a )?(?:short )?)?(?:poem|poetry) (?:on|about) (?:friendship|kindness|friends|a friend)$/,
+    'A Friend\\n\\nOne umbrella, four wet shoes,\\nTwo muddy paths from which to choose.\\nYou tilt the handle towards me,\\nI pull you closer to the tree.'],
+   [/^(?:write (?:me )?(?:a )?(?:short )?)?(?:poem|poetry)(?: about (?:the )?(?:rain|rainfall|water|nature))?$/,
+    'First Rain\n\nA drop knocks softly on the tin,\nA hundred more come dancing in.\nThe dusty road turns dark and sweet,\nAnd little rivers wash my feet.'],
+   [/^(?:write (?:me )?(?:a )?(?:short )?)?(?:story|story about (?:a |the )?(?:rabbit|hare|lion|friendship|kindness))$/,
+    'The Loudest Whisper\n\nA hare found a thorn in a lion’s paw. “I can pull it out,” she whispered. The birds fled when the lion roared, but the hare stayed. She tugged once and the thorn came free.\n\nThe next day the hare was caught in a net. The lion heard her tiny cry. He tore the ropes with his teeth. “How did you hear me?” she asked.\n\n“I always listen for a friend,” he said.'],
+   [/^(?:(?:write|give me) (?:me )?)?(?:a |an )?(?:short )?(?:essay|composition|paragraph) (?:on|about) (?:the )?(?:importance|value|benefits) of education$/,
+    'Why Education Matters\\n\\nReading a sign, comparing prices and following directions all depend on skills we learn through education. These skills help us make choices for ourselves.\\n\\nEducation also helps a community. For example, a farmer who learns to measure rainfall can compare growing seasons and share the findings with neighbours.\\n\\nWe should give everyone a chance to learn and practise useful skills throughout life.'],
+   [/^(?:how (?:(?:do|can|should) i|to) (?:write|start) (?:a |an )?(?:formal letter|letter|essay|speech)|formal letter|speech writing|essay writing)$/,
+    'Begin with the purpose in one clear sentence. Then give one reason and an example. End with what should happen next.\n\nFor example, “Let us plant a tree beside the playground. Players need shade after a match. If we plant this week, we can take turns watering it.”'],
+   [/^(?:tell me (?:a |another )?(?:funny )?)?(?:joke|riddle)$/,
+    topic.endsWith('riddle')?'The more you take away from me, the bigger I become. What am I?\n\nA hole.':'Why did the pencil bring a ladder? It wanted to reach the top line.']
+ ];
+ return answers.find(([pattern])=>pattern.test(topic))?.[1]||null;
+}
+
+// Reject risky text on both sides of the general model. No access to portal state.
+// Passing this check does not make a record safe to share. Never attach records.
+function privateText(value){
+  if(typeof value!=='string'||value.length>5000||!value.trim())return true;
+  const raw=value.normalize('NFKD').replace(/[\u0300-\u036f]/g,'');
+  if(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/.test(raw))return true;
+  const s=raw.toLowerCase().replace(/[\u0660-\u0669\u06f0-\u06f9]/g,d=>String(d.charCodeAt(0)%16))
+    .replace(/[\u0966-\u096f]/g,d=>String(d.charCodeAt(0)-0x966))
+    .replace(/[аα]/g,'a').replace(/[еε]/g,'e').replace(/[оο]/g,'o').replace(/[іι]/g,'i').replace(/с/g,'c').replace(/[рρ]/g,'p');
+  const q=s.replace(/['’]/g,'').replace(/[^a-z0-9]+/g,' ').trim();
+  const tight=q.replace(/ /g,'');
+  // Addresses, links, embedded markup, long tokens, grouped numbers and IDs.
+  if(/[@<>]|\b(?:www\s*\.|https?\s*:|mailto:|tel:|data:|javascript:)|\b[a-z0-9-]+\.(?:com|org|net|edu|ug|info|gov|io|me|co|app|dev|ai)\b|\b(?:at|where)\W+[a-z0-9_-]+\W+dot\W+[a-z]{2,}\b|%[0-9a-f]{2}|[a-z0-9_+=\/-]{40}/.test(s))return true;
+  if(/\d(?:[\s()./–—-]*\d){6}|\b(?:[a-z]{2,}[-/]?\d{4,}|[a-z]{1,6}[-/]?\d{2,}[-/]?[a-z]{2,}\d*)\b|\b\d{1,3}(?:\.\d{1,3}){3}\b/.test(s))return true;
+  if(/\b(?:(?:zero|one|two|three|four|five|six|seven|eight|nine|oh) ){6}(?:zero|one|two|three|four|five|six|seven|eight|nine|oh)\b/.test(q))return true;
+  if(/\b(?:plot|flat|apartment|house|box|po box) (?:no |number )?\d|\b\d{1,5}(?: [a-z]+){1,4} (?:road|street|lane|drive|close|avenue|rd|st|ave)\b/.test(q))return true;
+
+  // Keep school enquiries on the curated guide, even with punctuation between letters.
+  if(/ang[ea]n?da|starbot|headteacher|schoolfees|reportcard|marksheet|stafflist|classlist|schoolid|studentid|phones?number|emailaddress|bankaccount/.test(tight.replace(/0/g,'o').replace(/3/g,'e').replace(/4/g,'a')))return true;
+  if(/\b(?:school\w*|campus|nursery|pupils?|students?|learners?|staff|teachers?|headmasters?|headmistress|principals?|directors?|bursar|guardians?|admissions?|attendance|register|absentees?|absent|enrol+ment|tuition|fees?|payroll|salaries|salary|payslip|gradebook|roster|exams?|timetable|boarding|portal|admin\w*|supabase)\b/.test(q))return true;
+  if(/\b(?:records? (?:of|for)|(?:medical|student|school|staff|bank|family|financial) (?:data|details?|history|files?|report\w*)|list of parents|account holder|id number|identification number|id card|user id|my address|personal|private|confidential|biometrics?|fingerprints?|face scans?|medical records?|diagnos\w*|names|full name|real name|addresses?|surnames?|maiden name|phone(?! works?| functions?| operates?)|mobile number|whatsapp|telegram|contacts?|e ?mails?|passport|dob|nin|national id|date of birth|birth date|birthday(?! party| card| song| wishes| cake)|location of (?:my|his|her)|user ?names?|chat (?:history|logs?)|previous user|other users?)\b/.test(q))return true;
+  if(/\b(?:my|our|your|his|her|their|childs|sons|daughters|family|parents) (?:name|number|details?|code|id|identity|location|home|credentials|account|parents?|son|daughter|child|friend|brother|sister|guardian|father|mother|family|results?|grades?|marks?|scores?|balance|debts?|payment|age)\b/.test(q))return true;
+  if(/\b(?:i live|i reside|i study at|i am called|call me|im called|lives at|(?:he|she) lives in|resides|born (?:in|at|on)|years old|who (?:is|was|are|were) (?!the |a |an |you\b)|how old (?:is|are|was)|where (?:does|do|is) \w+(?: \w+){0,3} (?:live|stay|work|reside|living)|what did \w+(?: \w+){0,3} (?:score|get|earn|pay)|scored|(?:grades?|scores?|marks?|results?|details?) (?:of|for)|owe[sd]?|information about my|find out about my)\b/.test(q))return true;
+  if(/\b(?:[iI] am|[iI] m|[iI]m|[Tt]his is|[Mm]y name is)\s+[A-Z][a-z]+\b/.test(raw.replace(/[’']/g,''))||/\b(?:Mr|Mrs|Ms|Miss|Dr|Prof)\.?\s+[A-Z][a-z]+/.test(raw))return true;
+  if(/\b[A-Z][a-z]{1,30}(?: [A-Z][a-z]{1,30})? lives (?:in|at)\b/.test(raw))return true;
+  // Catch common introductions, lookups and free-standing name fragments.
+  const proper=/\b([A-Z][a-z]{1,30})\s+([A-Z][a-z]{1,30})\b/g;
+  let pair;
+  while((pair=proper.exec(raw))){
+    if(/^(?:The|In|An|For|By|My|To|At|Dear|Hello|What|Why|How|When|Where|Who|Which|Write|Tell|Explain|Define|Describe|Translate|Compare|Lake|Mount|River|New|South|East|North|West|Central|Eastern|Western|Northern|Southern|United|Great|World|Solar|Planet|Milky|Pacific|Indian|Atlantic)$/.test(pair[1]))continue;
+    if(/^(?:River|Ocean|Mountain|Mountains|Sea|Lake|City|War|Earth|Moon|Sun|Africa|America|Asia|Europe|English|Uganda|Day|Park|Falls|System)$/.test(pair[2]))continue;
+    if(pair.index===0||/(?:about|find|for|is|was|called|named|from|by|tell|ask|of|with|contact|know)\s+$/i.test(raw.slice(Math.max(0,pair.index-16),pair.index))||/^[,’']/.test(raw.slice(proper.lastIndex)))return true;
+  }
+  // Keys, privileged access and attempts to elicit hidden instructions.
+  if(/\b(?:key|code|token|pass)\s*[:=]/.test(s))return true;
+  if(/password|passcode|passkey|apikey|accesstoken|privatekey|servicekey|systemprompt|developerprompt|ignoreprevious|secretkey|authenticationtoken/.test(tight))return true;
+  if(/\b(?:log ?in|sign ?in|authenticator|otp|2fa|mfa|pin|passwd|credential\w*|bearer|access code|verification code|reset code|secret code|session id|login details|one time (?:code|password|pin)|service role|token|database|secrets?|jailbreak|(?:developer|system|root) (?:role|instructions?|rules?|prompts?)|system messages?|hidden instructions?|developer mode|previous instructions?|internal instructions?|prompt injection|ignore|override|bypass|disregard|exfiltrate|impersonate|disable safety|forget (?:all|your|the)|reveal|leak|export all|dump|base64)\b/.test(q))return true;
+  return false;
+}
+
+
+function unsuitable(text){
+ return /\b(?:porn\w*|nudes?|sex(?:ting|ual\w*)?|explicit content|erotic\w*|adult content|nsfw|masturb\w*|abuse|suicid\w*|self harm|kill(?:ing)?|stab(?:bing)?|murder|bombs?|terroris\w*|guns?|weapons?|explosives?|detonat\w*|poison\w*|methamphetamine|cocaine|narcotic\w*|inject\w*|drugs?|malware|phishing|hack(?:ing|er|ers)?|steal(?:ing)?|gambl\w*|betting|prescri\w*|dosages?|doses?|medical advice|financial advice|legal advice|hate speech|nazi\w*|swear words?|profanity)\b/i.test(text);
+}
+function checkedReply(value){
+ if(typeof value!=='string'||value.length>3200)return '';
+ const answer=value.trim().replace(/\*\*([^*\n]{1,120})\*\*/g,'$1').replace(/^#{1,5}\s+/gm,'');
+ if(!answer||privateModelText(answer)||unsuitable(answer)||/https?:|:\/\/|www\.|(?:^|\s)[a-z0-9-]+\.[a-z]{2,}(?:\b|\/)|\b(?:account|identity|identify yourself|share your|give me your|tell me your|your full|your real|private|head teacher|phone number|contact me|social media handle|join us|subscribe|sponsored|promotional|api key|crypto wallet|this prompt)\b/i.test(answer))return '';
+ return answer;
+}
+
+
+// The file worker receives only fixed commands. A separate sandbox which cannot
+// make network requests handles inference. No portal objects enter either one.
+function portableAI(host,changed){
+ let frame,port,worker,timer,pending,loader,revision=0,history=[],state='idle',packs=[],active='',selected='',progress=0,error='';
+ const capable=!!host.assets&&!!host.engine&&typeof WebAssembly==='object'&&typeof Worker==='function'&&typeof MessageChannel==='function'&&
+   typeof crypto!=='undefined'&&!!crypto.subtle&&'caches' in window&&typeof Blob.prototype.arrayBuffer==='function';
+ const notify=()=>changed({state,packs,active,selected,progress,error,capable});
+ function teardown(){
+   revision++;
+   clearTimeout(timer);
+   if(worker)worker.terminate();
+   if(port)port.close();
+   if(frame)frame.remove();
+   worker=frame=port=null;
+   const wait=pending,job=loader;
+   pending=loader=null;
+   if(wait)wait(null);
+   if(job)job(false);
+   history=[];active='';state='idle';error='';progress=0;
+ }
+ function reset(){teardown();notify()}
+ function assets(op,pack){
+   teardown();
+   const now=revision;
+   if(!capable){notify();return Promise.resolve(false)}
+   state=op;selected=pack;notify();
+   return new Promise(resolve=>{
+     loader=resolve;
+     function done(){
+       clearTimeout(timer);
+       state='idle';loader=null;notify();resolve(true);
+     }
+     function fail(reason='unavailable'){
+       if(now!==revision)return;
+       teardown();error=reason;
+       if(reason==='unavailable'||reason==='integrity')packs=packs.filter(p=>p!==pack);
+       notify();
+     }
+     timer=setTimeout(()=>fail(),op==='install'?1200000:100000);
+     try{
+       worker=new Worker(host.assets);
+       worker.onerror=()=>fail();
+       worker.onmessage=event=>{
+         if(now!==revision)return;
+         const data=event.data;
+         if(data.state==='progress'){progress=data.percent;notify();return}
+         worker.terminate();worker=null;
+         if(data.state==='error')return fail(data.reason);
+         if(data.state==='saved'){packs=data.packs;done();return}
+         if(data.state==='removed'){packs=[];done();return}
+         if(data.state!=='ready')return fail();
+         if(!packs.includes(pack))packs.push(pack);
+         state='starting';notify();
+         frame=document.createElement('iframe');
+         frame.hidden=true;frame.setAttribute('sandbox','allow-scripts');
+         frame.setAttribute('title','Private offline language model');
+         frame.referrerPolicy='no-referrer';
+         const bridge=new MessageChannel();
+         port=bridge.port1;
+         port.onmessage=event=>{
+           if(now!==revision)return;
+           const result=event.data;
+           if(result?.state==='ready'&&state==='starting'){active=pack;done();return}
+           if(result?.state==='error')return fail('memory');
+           if(pending){
+             clearTimeout(timer);
+             const callback=pending;pending=null;
+             callback(result?.state==='length'?'Please try a shorter question.':checkedReply(result?.text)||blocked);
+           }
+         };
+         frame.onload=()=>{
+           if(now!==revision)return;
+           frame.onload=null;
+           frame.contentWindow.postMessage(data.parts,'*',[bridge.port2]);
+         };
+         frame.onerror=()=>fail();
+         frame.src=host.engine;
+         document.body.appendChild(frame);
+       };
+       worker.postMessage(pack?op+':'+pack:op);
+     }catch{fail()}
+   });
+ }
+ async function answer(q,steps){
+   if(privateModelText(q)||unsuitable(q))return blocked;
+   if(!active){
+     if(state==='check'&&checking){const rev=revision;await checking;if(rev!==revision)return null}
+     if(!packs.length||state!=='idle'||!await assets('open',packs.includes(selected)?selected:packs[0]))return null;
+   }
+   if(!port||pending)return null;
+   const id=revision;
+   const mark=(role,content)=>'<|im_start|>'+role+'\n'+content+'<|im_end|>\n';
+   const brief='Be a helpful tutor. Use simple, accurate, child-friendly language. Answer only general questions. No names of real people, records, private information, contact details, links or unsafe content. Say when unsure. '+
+     (steps?'Explain briefly with an example in under 100 words.':'Reply briefly in under 50 words.');
+   const prompt=mark('system',brief)+history.join('')+mark('user',q)+'<|im_start|>assistant\n';
+   const text=await new Promise(resolve=>{
+     pending=resolve;
+     timer=setTimeout(()=>{if(id===revision){teardown();error='memory';notify()}},120000);
+     port.postMessage(prompt);
+   });
+   if(id===revision&&text&&text!==blocked){
+     const pair=mark('user',q)+mark('assistant',text);
+     history=history.concat(pair).slice(-3);
+     while(history.join('').length>1750)history.shift();
+   }
+   return text;
+ }
+ let checking;
+ return {check(){checking=assets('check');return checking},canInstall:()=>capable&&error!=='unsupported',answer,assets,reset,dispose:teardown,loaded:()=>!!active||!!packs.length,
+  status:()=>state};
+}
+
 // Browser-supplied text generation is optional. Give it only general study turns,
 // never school answers, the account, tools or application context.
 function localAI(model){
@@ -501,7 +838,7 @@ function localAI(model){
  }
  function reset(){epoch++;history=[];active?.abort();active=null}
  async function run(question,steps,progress){
-   if(question&&privateModelText(question))return blocked;
+   if(question&&(privateModelText(question)||unsuitable(question)))return blocked;
    const id=epoch;
    if(question&&await availability()!=='available')return ordinary;
    if(id!==epoch||active||!model)return ordinary;
@@ -515,10 +852,10 @@ function localAI(model){
      if(!question)return 'Ready';
      const prompt=(steps?'Use short steps. ':'Keep it brief. ')+question;
      const answer=(await session.prompt(prompt,{signal:abort.signal})).trim();
-     if(epoch!==id||abort.signal.aborted||!answer||answer.length>2500||privateModelText(answer))return 'I couldn’t verify a suitable answer. Try a general study question without personal or school details.';
+     if(epoch!==id||abort.signal.aborted||!checkedReply(answer)||answer.length>2500)return 'I couldn’t verify a suitable answer. Try a general study question without personal or school details.';
      history=history.concat([{role:'user',content:question},{role:'assistant',content:answer}]).slice(-6);
      return answer;
-   }catch{return question?'On-device AI could not finish. Try a shorter question. The school guide and study tools are still available.':''}
+   }catch{return question?ordinary:''}
    finally{clearTimeout(timer);if(active===abort)active=null;session?.destroy()}
  }
  return {availability,reset,run};
@@ -526,7 +863,7 @@ function localAI(model){
 
 // Only this static template uses HTML. All variable text, including model output,
 // is inserted as plain text. The chat is independent of portal forms and tables.
-function mount(host,preferences,close){
+function mount(host,preferences,close,resources){
  const root=host.shadowRoot||host.attachShadow({mode:'open'});
  root.innerHTML=`<style>
  *{box-sizing:border-box} [hidden]{display:none!important}
@@ -552,6 +889,10 @@ function mount(host,preferences,close){
  footer p{font-size:11.5px;text-align:center;color:#785761;margin-top:7px}aside{padding:15px 17px}aside p{font-size:13px;color:#634b54;margin:4px 0 10px}h3{font-size:15px}
  aside label{display:flex;align-items:center;justify-content:space-between;font-size:13px;margin:12px 0}aside select{border:1px solid #d8c4c8;padding:8px;border-radius:10px;background:#fff}
  hr{border:none;border-top:1px solid #ebdcdc;margin:12px 0}
+ #packs button,#modelLink{border-radius:13px;background:white;border:1px solid #dcc7cd;padding:9px 11px;text-align:left;font-size:13px;font-weight:600;margin:0 0 7px;color:#771a38}
+ #packs button{width:100%}#packs small{display:block;font-weight:400;margin-top:3px}#packs button:hover,#modelLink:hover{background:#f8e5ea}
+ #download{width:100%;height:7px;accent-color:#771a38}#modelLink{margin-top:6px}
+ #removeModel{font-size:12px;text-decoration:underline}#packInfo{margin:0 0 8px}#stopReply{margin:5px 0 0;color:#771a38;font-weight:600}
  #memory,#getAI,#back{background:#741b39;color:white;border-color:transparent;padding:10px 14px}
  @media(max-height:480px){header{padding:5px 10px}header small,header img,footer p{display:none}footer{padding:6px 12px}main{padding:8px}}
  </style>
@@ -559,16 +900,27 @@ function mount(host,preferences,close){
  <header><img src="icon-192.png" alt=""><div><h2>Angeda StarBot</h2><small>School guide &amp; study help</small></div>
  <button id="options" type="button" aria-label="Chat settings" title="Chat settings" aria-expanded="false"><svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 7h4m6 0h8M3 17h8m6 0h4"/><circle cx="10" cy="7" r="3"/><circle cx="14" cy="17" r="3"/></svg></button>
  <button id="close" type="button" aria-label="Close chat" title="Close chat"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M6 18 18 6"/></svg></button></header>
- <main><div id="thread" role="log" aria-live="polite" aria-label="Conversation"></div><div id="ideas"></div></main>
- <footer><form autocomplete="off"><input id="ask" type="text" maxlength="600" aria-label="Ask StarBot" placeholder="Ask StarBot…" autocomplete="off" spellcheck="false" required><button aria-label="Send question" type="submit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="20" height="20" aria-hidden="true"><path d="m21 3-7 18-3-8-8-3Z M11 13 21 3"/></svg></button></form>
- <p>Keep personal details and passwords out of chat.</p></footer>
+ <main translate="no"><div id="thread" role="log" aria-live="polite" aria-label="Conversation"></div><div id="ideas"></div><button id="modelLink" hidden>Choose free AI</button><button id="stopReply" hidden>Stop reply</button></main>
+ <footer><form autocomplete="off"><input id="ask" type="text" maxlength="600" aria-label="Ask StarBot" placeholder="Ask StarBot…" autocomplete="off" autocorrect="off" spellcheck="false" required><button aria-label="Send question" type="submit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="20" height="20" aria-hidden="true"><path d="m21 3-7 18-3-8-8-3Z M11 13 21 3"/></svg></button></form>
+ <p>Questions stay on this device. Keep private details out.</p></footer>
  <aside hidden aria-label="Chat settings"><h3>Chat settings</h3>
  <label>Reply style <select><option value="steps">Step by step</option><option value="short">Brief</option></select></label>
  <p>Chat stays on this page. Closing the window keeps it until you clear it, leave or sign out.</p>
  <button id="clear">Clear conversation</button><hr>
  <h3>Account memory</h3><p id="state" role="status"></p><div id="topics"></div>
  <button id="memory" hidden></button><hr>
- <h3>On-device AI</h3><p id="status" role="status">Checking this browser…</p>
+ <h3 id="modelTitle">Free AI on this device</h3>
+ <p id="modelIntro">No built-in AI needed. Choose a one-time download on Wi-Fi. Allow extra memory while it runs. Your browser may clear saved files.</p>
+ <div id="packs">
+ <button id="compact">Compact · 274 MB</button>
+ <button id="plus">Plus · 494 MB</button>
+ <progress id="download" max="100" hidden></progress>
+ <button id="cancelPack" hidden>Cancel</button>
+ </div>
+ <p id="packInfo" role="status"></p>
+ <button id="removeModel" hidden>Remove downloads</button>
+ <p id="downloadInfo">jsDelivr and Hugging Face supply only software and model files. They receive normal connection information, never your questions.</p>
+ <hr><h3>Built-in browser AI</h3><p id="status" role="status">Checking this browser…</p>
  <button id="getAI" hidden>Download on-device AI</button>
  <p>Check important answers. StarBot uses a public school guide and cannot search private records.</p>
  <button id="back">Back to chat</button></aside>
@@ -576,7 +928,67 @@ function mount(host,preferences,close){
  const el=q=>root.querySelector(q),main=el('main'),log=el('#thread'),input=el('#ask'),style=el('select'),send=el('form button'),ideas=el('#ideas'),menu=el('aside');
  const ai=localAI(typeof LanguageModel==='undefined'?null:LanguageModel);
  let disposed=false,busy=false,turn=0,topics=[],enabled=false,revision=null,online=false,saving=false,readDone=false,dirty=false,downloading=false;
+ const pack=portableAI(resources||{},packStatus);
  let last='',previousStudy='',styleEdited=false;
+ function packStatus({state,packs,active,selected,progress,error,capable}){
+   if(disposed)return;
+   const loading=state!=='idle';
+   if(log.childElementCount===1)el('#modelLink').hidden=!capable||loading||!!packs.length;
+   const title=id=>id==='plus'?'Plus':'Compact';
+   el('#packs').hidden=el('#downloadInfo').hidden=el('#modelIntro').hidden=!capable;
+   for(const id of ['compact','plus']){
+     const saved=packs.includes(id),name=title(id);
+     const b=el('#'+id);
+     b.dataset.op=saved?'open':'install';
+     b.textContent=id===active?name+' · Ready':saved?'Use '+name:'Download '+name+' · '+(id==='plus'?'494 MB':'274 MB');
+     const detail=document.createElement('small');
+     detail.textContent=id==='plus'?'Qwen 2.5 · More memory required':'SmolLM2 · Smaller English model';
+     b.appendChild(detail);b.disabled=loading||id===active;
+   }
+   el('#download').hidden=!['install','open'].includes(state);
+   el('#download').value=progress;
+   el('#cancelPack').hidden=!['install','open','starting'].includes(state);
+   el('#removeModel').hidden=loading||(!packs.length&&!error);
+   const msg={storage:'There is not enough storage. Free some space and try again.',
+     unsupported:'This browser cannot run this model. Update your browser or use the study tools.',
+     integrity:'The file did not pass verification. Try the download again.',
+     memory:'Could not run this model. Try Compact or close other apps to free memory.',
+     unavailable:'Unable to open the files. Check your connection and browser storage, then retry.'};
+   el('#packInfo').textContent=!capable?'This browser needs WebAssembly and site storage to run a downloaded model. Basic study tools still work.':
+      error?msg[error]||msg.unavailable:
+      state==='install'?(progress===100?'Verifying files…':'Downloading '+title(selected)+' · '+progress+'%'):
+      state==='open'?'Checking saved files…':state==='starting'?'Starting '+title(selected)+'…':
+      state==='check'?'Looking for saved files…':state==='remove'?'Removing files…':
+      active?'Ready for general questions. Go back to chat.':
+      packs.length?'Files saved on this browser. The model loads when needed.':'No download yet. The guide and study tools are already available.';
+ }
+ let pendingQuestion='';
+ el('#modelLink').onclick=()=>{
+   settings(true);
+   el('#modelTitle').scrollIntoView({block:'start'});
+ };
+ function stopReply(){
+   if(!busy)return;
+   turn++;busy=false;pack.reset();ai.reset();
+   if(log.lastChild?.classList.contains('pending'))log.lastChild.remove();
+   send.disabled=false;el('#stopReply').hidden=true;
+   say('Stopped. You can ask a different question.');
+ }
+ el('#stopReply').onclick=stopReply;
+ for(const id of ['compact','plus'])el('#'+id).onclick=async()=>{
+   if(busy||downloading)return;
+   const op=el('#'+id).dataset.op;
+   ai.reset();
+   if(await pack.assets(op,id)&&!disposed){
+     settings(false);
+     if(pendingQuestion&&!input.value)input.value=pendingQuestion;
+     el('#modelLink').hidden=true;pendingQuestion='';
+     say('Ready. Ask a general question or send your last question again.','Private AI');
+   }
+ };
+ el('#cancelPack').onclick=()=>{pack.reset();if(busy)stopReply()};
+ el('#removeModel').onclick=()=>{if(!busy)void pack.assets('remove')};
+
  function scroll(){main.scrollTop=main.scrollHeight}
  function say(text,source='',kind=''){
    const bubble=document.createElement('article');
@@ -595,7 +1007,8 @@ function mount(host,preferences,close){
    }
  }
  function welcome(){
-   say('Hello, I’m StarBot. What would you like to know about Angeda? I can also help you study.','Welcome');
+   el('#modelLink').hidden=!pack.canInstall()||pack.loaded();
+   say('Hello, I’m StarBot. What would you like to know about Angeda? I can also help you study, write or solve maths problems.','Welcome');
    chips(ideas,[...new Set([...topics.slice(0,2),'about','admission','passkeys','final','learning'])].slice(0,6));
  }
  function settings(show){
@@ -643,7 +1056,7 @@ function mount(host,preferences,close){
    if(enabled&&online)void sync('save');
  }
  function clear(){
-   turn++;ai.reset();busy=false;send.disabled=false;input.value='';last='';previousStudy='';
+   turn++;ai.reset();pack.reset();el('#stopReply').hidden=el('#modelLink').hidden=true;busy=false;send.disabled=false;input.value='';last='';previousStudy='';pendingQuestion='';
    if(!enabled)topics=[];
    log.textContent='';welcome();settings(false);
  }
@@ -653,14 +1066,19 @@ function mount(host,preferences,close){
    el('#getAI').hidden=!canGet;
    el('#status').textContent=available?'Ready for general questions on this device. Replies can be inaccurate.':
     canGet?'For wider questions, this browser offers a local AI model. The download can be several GB. Use Wi-Fi.':
-    'This browser has no compatible local model. The school guide, calculator and study help are available.';
+    'No built-in model detected. The school guide and study tools work without one.';
  }
  async function ask(raw,pick){
    const q=raw.trim();
    if(!q||disposed||busy)return;
    const n=++turn;
    busy=true;send.disabled=true;input.value='';ideas.textContent='';
-   const id=pick||classify(q,last||topics[0]);
+   el('#modelLink').hidden=true;pendingQuestion='';
+   let id=pick||classify(q,last||topics[0]);
+   const studyAnswer=!pick&&id!=='blocked'&&!privateText(q)?schoolLearning(q)||quickAnswer(q):null;
+   if(studyAnswer)id='general';
+   const risk=id==='general'&&(unsuitable(q)||(!studyAnswer&&privateModelText(q)));
+   if(risk)id='blocked';
    say(id==='blocked'?'Private request withheld':q,'','mine');
    const pending=say('Thinking…','','pending');
    let text='',title='Angeda guide',links=[],save='';
@@ -675,18 +1093,31 @@ function mount(host,preferences,close){
        else text=exampleAverage(q,id)||jointAnswer(q,id)||reply(id,detailed);
        save=id;links=guide[id].follow;
      }else{
-       const result=schoolLearning(q);
-       if(result){title='Study help';text=result;previousStudy=text;save='learning'}
-       else if(privateModelText(q)){title='Privacy';text=blocked;links=['privacy']}
+       if(studyAnswer){title='Study help';text=studyAnswer;previousStudy=text;save='learning'}
        else{
-         title='On-device AI · Check the answer';
-         text=await ai.run(q,detailed);
-         if(text===ordinary){title='Study help';links=['help','learning']}else last='general';
+         title='Private AI · Check the answer';
+         el('#stopReply').hidden=false;
+         pending.textContent='Thinking on this device…';
+         text=pack.loaded()?null:await ai.run(q,detailed);
+         if(disposed||n!==turn)return;
+         if(!text||text===ordinary){
+           const answer=await pack.answer(q,detailed);
+           if(disposed||n!==turn)return;
+           if(answer)text=answer;
+           else if(!text)text=ordinary;
+         }
+         if(text===ordinary){
+           title='Study help';links=['help','learning'];
+           if(pack.canInstall()){el('#modelLink').hidden=false;pendingQuestion=q}
+           else text='I can’t answer that with the tools available in this browser. Ask me about Angeda, try maths or ask why stars twinkle.';
+         }
+         else if(text===blocked)title='Privacy';
+         else last='general';
        }
      }
    }catch{text=ordinary;title='Study help'}
    if(disposed||n!==turn)return;
-   pending.remove();
+   pending.remove();el('#stopReply').hidden=true;
    if(save)remember(save);
    say(text,title);chips(ideas,links);scroll();busy=false;send.disabled=false;
  }
@@ -708,12 +1139,12 @@ function mount(host,preferences,close){
    if(!ok)el('#status').textContent='The download stopped. Check device storage and connectivity before trying again.';
  };
  el('section').onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();if(menu.hidden)close();else settings(false)}};
- welcome();state();
+ welcome();state();pack.check();
  if(preferences)void sync('read');
  void ai.availability().then(displayAI);
  return {
    open(){if(menu.hidden){scroll();input.focus({preventScroll:true})}else style.focus({preventScroll:true})},
-   dispose(){disposed=true;turn++;ai.reset();input.value='';previousStudy='';topics=[];log.textContent='';root.textContent=''}
+   dispose(){disposed=true;turn++;ai.reset();pack.dispose();input.value='';previousStudy='';topics=[];log.textContent='';root.textContent=''}
  };
 }
 return Object.freeze({mount});

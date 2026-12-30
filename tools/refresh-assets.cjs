@@ -6,8 +6,12 @@ const read=name=>fs.readFileSync(path.join(folder,name),'utf8');
 const hash=(text,format='hex')=>createHash('sha256').update(text).digest(format);
 let html=read('index.html');
 const media=['front.webp','front-small.webp','courtyard.webp','Inter.woff2'];
-for(const name of ['app.js','modules.js','assistant.js','app.css']){
+for(const name of ['app.js','modules.js','assistant.js','star-assets.js','star-engine.html','app.css']){
   let data=read(name).replace(/\r\n?/g,'\n');
+  if(name==='star-engine.html'){
+    const script=data.match(/<script>([^]*?)<\/script>/)[1];
+    data=data.replace(/'sha256-[^']+'/, "'sha256-"+hash(script,'base64')+"'");
+  }
   if(name==='app.css'){
     for(const file of media){
       const url=new RegExp('url\\("'+file.replace('.','\\.')+'(?:\\?v=[0-9a-f]+)?"\\)','g');

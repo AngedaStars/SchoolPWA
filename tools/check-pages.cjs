@@ -5,7 +5,7 @@ const { createHash } = require('node:crypto');
 assert(process.argv[2], 'Usage: node check-pages.cjs <web-root>');
 const root = path.resolve(process.argv[2]);
 const files = new Map();
-const required = 'index.html app.js modules.js assistant.js app.css app.webmanifest sw.js icon-192.png icon-512.png apple-touch-icon.png maskable.png front.webp front-small.webp courtyard.webp Inter.woff2 licenses.txt'.split(' ');
+const required = 'index.html app.js modules.js assistant.js star-assets.js star-engine.html app.css app.webmanifest sw.js icon-192.png icon-512.png apple-touch-icon.png maskable.png front.webp front-small.webp courtyard.webp Inter.woff2 licenses.txt'.split(' ');
 const safe = new Set([...required, '.nojekyll','_headers']);
 const names = new Set();
 for (const f of fs.readdirSync(root, {withFileTypes:true})) {
@@ -48,7 +48,7 @@ for (const dir of ['/', '/SchoolPWA/', '/Angeda-Stars/', '/schools/Angeda-Stars/
       continue;
     }
     const {name}=resolve(attr(tag,'src')||attr(tag,'href'));
-    if (name==='app.css'||name==='app.js'||name==='modules.js'||name==='assistant.js'){
+    if (name==='app.css'||name==='app.js'||name==='modules.js'||name==='assistant.js'||name==='star-assets.js'||name==='star-engine.html'){
       const hash='sha256-'+createHash('sha256').update(files.get(name)).digest('base64');
       assert.equal(attr(tag,'integrity'),hash,'SRI mismatch: '+name);
     }
@@ -75,7 +75,7 @@ for (const dir of ['/', '/SchoolPWA/', '/Angeda-Stars/', '/schools/Angeda-Stars/
   console.log('PASS '+dir+' including '+seen.size+' assets, case, integrity, manifest, identity and worker scope');
 }
 console.log('PASS deployable file set and private content checks');
-for(const name of ['app.css','app.js','modules.js','assistant.js']){
+for(const name of ['app.css','app.js','modules.js','assistant.js','star-assets.js','star-engine.html']){
   const version=createHash('sha256').update(files.get(name)).digest('hex').slice(0,14);
   assert(html.includes(name+'?v='+version+'"'),'Stale version for '+name+'. Run node tools/refresh-assets.cjs');
 }
@@ -100,22 +100,23 @@ const origins = new Set([service[1],'https://pdpo.go.ug','http://www.w3.org','ht
 for(const name of ['app.js','modules.js','assistant.js','app.css','index.html','sw.js','app.webmanifest','_headers']){
   const source=String(files.get(name)||'');
   for(const [match] of source.matchAll(/https?:\/\/[a-z0-9.\-]+(?::[0-9]+)?/gi))
-    assert(origins.has(match),'Review external address in '+name);
+    assert(origins.has(match)||name==='_headers'&&['https://cdn.jsdelivr.net','https://huggingface.co'].includes(match),'Review external address in '+name);
   if(name==='index.html')
     assert(source.includes('connect-src '+service[1]+';'), 'The page must only connect to the school project.');
   if(name==='_headers'){
     // The worker needs to revalidate the public launch page on its own origin.
     // The document also enforces its narrower meta policy.
     assert(source.startsWith('/*\n'),'The production headers must cover the entire website.');
-    const fields=new Map(source.trim().split('\n').slice(1).map(line=>{
+    const fields=new Map(source.split('/star-engine.html')[0].trim().split('\n').slice(1).map(line=>{
       const match=line.match(/^\s+([\w-]+):\s+(.+)$/);
       assert(match,'Invalid production header');
       return [match[1].toLowerCase(),match[2]];
     }));
+    assert(source.includes("/star-engine.html\n  ! X-Frame-Options\n  ! Content-Security-Policy\n  Content-Security-Policy: frame-ancestors 'self'"));
     const csp=fields.get('content-security-policy')||'';
     const directives=csp.split(';').map(s=>s.trim());
     for(const expected of ["default-src 'none'","script-src 'self'","object-src 'none'",
-      "frame-ancestors 'none'","base-uri 'none'","form-action 'none'","connect-src 'self' "+service[1]])
+      "frame-src 'self'","frame-ancestors 'none'","base-uri 'none'","form-action 'none'","connect-src 'self' "+service[1]])
       assert(directives.includes(expected),'Check security directive '+expected);
     assert.equal(fields.get('x-content-type-options'),'nosniff');
     assert.equal(fields.get('x-frame-options'),'DENY');

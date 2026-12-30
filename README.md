@@ -122,7 +122,9 @@ Choose the star in the bottom-right corner on the welcome page or inside your ac
 
 - **Chat settings** lets you choose brief replies or steps, clear the conversation and manage optional account memory. When enabled, the school stores a reply preference and up to six recent topic labels. Choose **Forget topics and turn off** to erase them and clear the chat. Signing out, switching accounts or leaving the page clears the local conversation.
 - The guide loads on demand. It learns to match questions to curated public examples in **docs/assistant.js**. Update those examples and the reviewed answers together when school guidance changes. New topic IDs must be allowed by the private preferences service. Never include personal records in the guide or tests.
-- School answers and maths work without an AI subscription. Wider questions use the browser’s local language model where supported. A first download may be large and requires an explicit choice in Chat settings. There is no cloud chatbot fallback. The model receives only general questions and recent general exchanges. It cannot query the portal. Check important answers with the school.
+- The guide, calculator and built-in study examples work without AI. For wider questions, open **Chat settings → Free AI on this device** and select **Compact** (about 274 MB) or **Plus** (about 494 MB). Use Wi-Fi if possible. Each browser stores its own files. Use **Remove downloads** to clear them. If the browser removes them, you can download again.
+- These optional models use the device CPU through WebAssembly. They need a compatible modern browser and enough memory and storage. Older devices can still use the guide. The built-in browser language model is also available on supported devices. No subscription or paid AI service is required. Answers can be inaccurate, especially for complex questions or recent events.
+- Questions and replies stay in the browser. Only general questions and up to three recent general exchanges go to the local model. It has no access to school records. Downloading files contacts jsDelivr and Hugging Face, which receive ordinary connection information. The downloader accepts fixed file commands only. The model runs in a separate sandbox with external network connections blocked. Keep the pinned file sizes, hashes and licence notices up to date when changing model files. Run the offline checks and verify installation and a general question on representative devices before a wider rollout.
 
 ## Maintaining the release
 
@@ -145,6 +147,9 @@ node tools/check-passkeys.cjs
 node tools/check-biometric.cjs
 node tools/check-assistant.cjs
 node tools/check-learning.cjs
+node tools/check-quick.cjs
+node tools/check-privacy.cjs
+node tools/check-portable.cjs
 node tools/check-exams.cjs
 node tools/check-three-sets.cjs
 node tools/check-reports.cjs
