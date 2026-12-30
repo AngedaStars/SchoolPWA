@@ -6,7 +6,7 @@ const read=name=>fs.readFileSync(path.join(folder,name),'utf8');
 const hash=(text,format='hex')=>createHash('sha256').update(text).digest(format);
 let html=read('index.html');
 const media=['front.webp','front-small.webp','courtyard.webp','Inter.woff2'];
-for(const name of ['app.js','modules.js','app.css']){
+for(const name of ['app.js','modules.js','assistant.js','app.css']){
   let data=read(name).replace(/\r\n?/g,'\n');
   if(name==='app.css'){
     for(const file of media){

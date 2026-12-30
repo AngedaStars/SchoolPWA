@@ -6,7 +6,7 @@
 
 Teachers, families and school staff use the portal for attendance, academic records, fees, school notices and events. Each person signs in with an individual school account. Access depends on their role and the classes or children linked to them.
 
-The browser app runs from the `docs` folder. It connects to the school’s existing Supabase project and needs an internet connection. There is no build step, package installation or database setup for this release.
+The browser app runs from the `docs` folder. It connects to the school’s existing Supabase project and needs an internet connection. The browser app needs no build step or package installation. Account memory and quick sign-in depend on the matching school service release.
 
 ## Publish the portal
 
@@ -81,7 +81,7 @@ For class teacher printing, use one active teaching record in **Teachers & staff
 
 ### Personal passkeys and attendance
 
-1. Use only a private device and a personal school account. Within ten minutes of signing in with a password, choose **Settings → Passkeys**. Name the passkey, confirm that the device is private and follow the device prompt. Keep your password for recovery. Remove lost passkeys under **Settings → Passkeys**. Passkey enrolment is available to personal school accounts.
+1. Set up a fingerprint, face or screen lock on a personal device. Sign in with your school password. Within ten minutes, choose **Fingerprint & face sign-in** in your account menu, or open **Settings → Set up or manage passkeys**. Select **This device**, name it, confirm only you can unlock it, then choose **Register passkey**. Follow the prompt. Other passkey options can be used where supported. Keep your password for recovery. To remove a lost device, open the same menu and choose **Remove** beside its name.
 2. Choose **Sign in with a passkey** in a compatible browser. The device or passkey provider verifies a face, fingerprint or screen lock. The school service stores the public credential, its name and usage information. It receives no face or fingerprint scan. An enabled authenticator still applies. Passkeys are specific to the site address.
 3. On today's class or staff register, select **Open check-in**. Show the eight-character code only in the room. Each learner or staff member signs in on their own device, chooses **Check in** on Home and verifies their own passkey. The code expires in five minutes. Opening a new code replaces the previous one. A different authorised staff member must open the register for your own check-in. Staff need one active staff record matching the verified account email.
 4. Refresh the register and check physical attendance. The code and passkey verify the account, not physical presence. Existing marks are preserved. Record late arrivals, corrections and attendance for people without devices manually. Never pass a shared fingerprint scanner around a class for passkey registration.
@@ -116,6 +116,14 @@ Deleting a learner removes their results, attendance and linked entries. Sibling
 
 For the initial accounts, use **Academics → Report cards** or **Performance** and select Primary 1 to Primary 5, Term 3 of 2026. Their generated marks are available to administrators and directors, plus linked accounts within their permissions. These logins remain isolated from the official register. For notifications, choose **Restricted register only** to reach this group. The official backup, director’s overview and school finance totals exclude their data.
 
+## Angeda StarBot
+
+Choose the star in the bottom-right corner on the welcome page or inside your account. Ask about admission, sign-in, report cards or a study topic. For example, ask “How is a final average calculated?” and follow up with “72, 84 and 90”. Keep personal and school records out of chat.
+
+- **Chat settings** lets you choose brief replies or steps, clear the conversation and manage optional account memory. When enabled, the school stores a reply preference and up to six recent topic labels. Choose **Forget topics and turn off** to erase them and clear the chat. Signing out, switching accounts or leaving the page clears the local conversation.
+- The guide loads on demand. It learns to match questions to curated public examples in **docs/assistant.js**. Update those examples and the reviewed answers together when school guidance changes. New topic IDs must be allowed by the private preferences service. Never include personal records in the guide or tests.
+- School answers and maths work without an AI subscription. Wider questions use the browser’s local language model where supported. A first download may be large and requires an explicit choice in Chat settings. There is no cloud chatbot fallback. The model receives only general questions and recent general exchanges. It cannot query the portal. Check important answers with the school.
+
 ## Maintaining the release
 
 The school’s Supabase service handles sign-in, school records, permissions and phone alerts. Keep server code and credentials outside this browser repository. The sign-in page starts fetching the school workspace when you use the sign-in form. The service worker reuses versioned public files from the browser cache, handles generic alerts and opens the noticeboard. It does not cache authentication responses or school records.
@@ -128,11 +136,15 @@ Maintainers can use Node.js 20 or later for the following offline checks. Run th
 node tools/refresh-assets.cjs
 node --check docs/app.js
 node --check docs/modules.js
+node --check docs/assistant.js
 node --check docs/sw.js
 node tools/check-loading.cjs
 node tools/check-directory.cjs
 node tools/check-signin.cjs
 node tools/check-passkeys.cjs
+node tools/check-biometric.cjs
+node tools/check-assistant.cjs
+node tools/check-learning.cjs
 node tools/check-exams.cjs
 node tools/check-three-sets.cjs
 node tools/check-reports.cjs

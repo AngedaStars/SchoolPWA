@@ -973,6 +973,23 @@ tbody tr:hover{background:#fff5f3}
 /* Device verification and the short-lived class register code */
 .signbox #pass-login{min-height:46px;margin-top:-7px;color:var(--wine);border-radius:14px;background:#fff9f7}
 .signbox #pass-login:hover{background:#f8ecec}
+.signbox #pass-login{display:grid;grid-template-columns:22px auto;gap:11px;min-height:54px;padding:8px 10px;white-space:normal;line-height:1.25}
+.signbox #pass-login span{display:grid;text-align:left;gap:2px;font-weight:640;font-size:.91rem}
+.signbox #pass-login small{font-size:.76rem;letter-spacing:-.01em;color:var(--gray);font-weight:480}
+.signbox #pass-login[aria-busy=true]{opacity:.66;cursor:wait}
+.quickAccess{background:#fff6f2;border:1px solid var(--line);border-radius:16px;padding:15px;display:grid;justify-items:start;gap:9px}
+.quickTitle,.quickInfo{display:grid;grid-template-columns:auto 1fr;gap:10px;color:var(--blue);align-items:center}
+.quickTitle h3{font-size:1rem;line-height:1.25}
+.quickInfo{align-items:start;background:#fff6f2;border-radius:14px;padding:13px}
+.quickAccess p,.quickInfo p{font-size:.86rem;color:var(--muted);line-height:1.55}
+.quickAccess .btn{white-space:normal;text-align:left}
+#dialog.quickDialog{position:fixed;top:0;right:0;bottom:0;left:0;margin:auto;height:fit-content;overflow:auto}
+#newDeviceKey,#newDeviceKey label,#newDeviceKey select{min-width:0;max-width:100%}
+#newDeviceKey button{min-height:45px}
+#newDeviceKey select{-webkit-appearance:none;width:100%;white-space:nowrap;text-overflow:ellipsis}
+.quickAccess .btn,#newDeviceKey button,#menu [data-act=devices]{display:grid;grid-template-columns:auto auto;gap:8px}
+#devicePanel .deviceConsent{font-size:.86rem;font-weight:470}
+#devicePanel h3{font-size:1rem}
 #devicePanel label{display:grid;gap:6px}
 #devicePanel input[type=text]{min-width:0;width:100%;max-width:100%;border:1px solid var(--line);border-radius:9px;background:var(--paper);padding:10px 12px;font-weight:450}
 #devicePanel .deviceConsent{grid-template-columns:20px 1fr;align-items:start}
@@ -991,3 +1008,20 @@ tbody tr:hover{background:#fff5f3}
 
 #deletePerson [role=alert]{color:var(--wine,#82143a);font-size:.9rem}
 #deletePerson strong{letter-spacing:.03em}
+
+/* StarBot launcher and keyboard-safe panel */
+#star-launch,#star-chat{position:fixed;right:max(18px,env(safe-area-inset-right));z-index:18}
+#star-launch{bottom:calc(18px + env(safe-area-inset-bottom));width:54px;height:54px;background:linear-gradient(145deg,#a32b4d,#68102d);color:#fff;display:grid;place-items:center;border:2px solid #ffefd5;padding:0;border-radius:50%;box-shadow:0 5px 18px #4b0c2440;cursor:pointer}
+#star-launch:hover{background:#60142b}
+#star-launch:focus-visible{outline:3px solid #e5a52e;outline-offset:3px}
+#star-launch[aria-busy=true]{opacity:.75;cursor:wait}
+#star-chat{bottom:calc(84px + env(safe-area-inset-bottom) + var(--keyboard,0px));width:min(400px,calc(100vw - 36px));height:min(618px,calc(var(--vh-chat,100vh) - 100px - env(safe-area-inset-bottom)));border-radius:22px;background:#fff;box-shadow:0 22px 70px #31041540,0 2px 12px #31041521;overflow:hidden}
+#star-chat[hidden],.shown #star-launch,.shown #star-chat{display:none}
+body.school-open #view{padding-bottom:max(86px,var(--edge))}
+@media(max-width:580px),(max-height:670px){
+ #star-launch{right:12px;bottom:calc(12px + env(safe-area-inset-bottom));width:49px;height:49px}
+ #star-chat{right:8px;width:min(400px,calc(100vw - 16px));height:min(610px,calc(var(--vh-chat,100vh) - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));bottom:calc(8px + env(safe-area-inset-bottom) + var(--keyboard,0px));border-radius:17px}
+ #star-launch[aria-expanded=true]{display:none}
+}
+@media(max-width:420px){.entry .gfoot{padding-bottom:60px}}
+@media print{#star-chat,#star-launch{display:none!important}}

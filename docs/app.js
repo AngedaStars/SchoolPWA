@@ -45,6 +45,7 @@ let db=blank(), user=null, mode='', rights=[], readable=[], busy=false, route='h
 const can = k=> !!user&&mode==='cloud'&&rights.includes(k);
 const sees = k=> !!user&&mode==='cloud'&&readable.includes(k);
 const family = ()=>['parent','learner'].includes(user?.role);
+ICONS.Fingerprint='<path d="M4 5.7a10.8 10.8 0 0 1 16 .1M1.8 13C2 8.1 6.5 5 12 5s10.1 3.8 10.2 9M5.2 16.7c.7-1.4.2-3.9 1.2-5.6a6.4 6.4 0 0 1 11.8 2.6c.2 1.8.6 3.3 1.5 4.6M7.6 20a14 14 0 0 0 1.5-5.6c0-3.8 5.7-3.8 5.7-.1 0 2 .5 4.2 1.8 6M12 14.9c0 2.4-.5 4.9-1.5 7.1"/>';
 const icon = (name,size=18)=>'<svg aria-hidden="true" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">'+(ICONS[name]||ICONS.Circle)+'</svg>';
 const badge = (s,c='green')=>'<span class="badge '+esc(c)+'">'+esc(s)+'</span>';
 const chip = (name,c='blue',size=20)=>'<span class="chip '+c+'">'+icon(name,size)+'</span>';
@@ -281,6 +282,7 @@ function toggleSamples(){
 function startCloud(pkg,page='home',params={}){
  if(!pkg?.user?.id||!pkg.user.role||!Array.isArray(pkg.writable)||!Array.isArray(pkg.readable)||!pkg.data||typeof pkg.data!=='object')throw Error('The school workspace could not be loaded. Sign in again.');
  if(user?.id!==pkg.user.id||user?.role!==pkg.user.role||!pkg.user.hasSamples)includeSamples=true;
+ if(user?.id!==pkg.user.id||user?.role!==pkg.user.role)starChat.reset();
  mode='cloud';user=pkg.user;rights=pkg.writable;readable=pkg.readable;
  document.body.classList.add('school-open');
  lastBoardSync=Date.now();boardDay=today();scopeVersion++;scopeRows(assemble(pkg.data));lastInput=Date.now();go(page,params);
@@ -640,7 +642,12 @@ const Cloud = (() => {
     if(!params?.challenge||!ticket)throw Error('Please request a new passkey check.');
     const creating=action==='register';
     const publicKey={...params,challenge:binary(params.challenge)};
-    if(creating)publicKey.user={...params.user,id:binary(params.user.id)};
+    if(creating){
+      publicKey.user={...params.user,id:binary(params.user.id)};
+      // The device selects the verification method. Never request or transmit biometric templates.
+      publicKey.authenticatorSelection={...params.authenticatorSelection,residentKey:'required',
+        requireResidentKey:true,userVerification:'required',...(details.platform?{authenticatorAttachment:'platform'}:{})};
+    }else publicKey.userVerification='required';
     for(const key of ['excludeCredentials','allowCredentials']){
       if(params[key])publicKey[key]=params[key].map(k=>({...k,id:binary(k.id)}));
     }
@@ -649,6 +656,7 @@ const Cloud = (() => {
       return await send({stage:'finish',ticket,credential:credentialData(key),label:details.label});
     }catch(e){
       if(e.name==='NotAllowedError'||e.name==='AbortError')throw Error('Passkey verification was cancelled or timed out. Try again or use your password.');
+      if(creating&&e.name==='NotSupportedError')throw Error('This device cannot save that passkey. Try another passkey option or continue using your password.');
       if(e.name==='InvalidStateError')throw Error('This device may already have a passkey for your account.');
       if(e.name==='SecurityError')throw Error('Open the school portal directly in your browser to use a passkey.');
       throw e;
@@ -783,6 +791,7 @@ const Cloud = (() => {
       return exp.data;
     },
     audit: (before=null) => run('audit',[{v:7,before}]),
+    assistantOptions: options=>run('assistant-options',[options]),
     samples: () => run('samples'),
     reviewPerson: record=>run('review-person',[record]),
     deletePerson: record=>run('delete-person',[record]),
@@ -1091,11 +1100,21 @@ function closeMenu(){$('#menu').hidden=true;setContents($('#menu'))}
 const DeviceUI=(()=>{
   const supported=()=>window.isSecureContext&&!!window.PublicKeyCredential&&
     typeof navigator.credentials?.get==='function'&&typeof navigator.credentials?.create==='function';
-  const member=()=>mode==='cloud'&&user&&!user.isSample;
-  const eligible=()=>member()&&user.role!=='parent';
+  const member=()=>mode==='cloud'&&!!user;
+  const eligible=()=>member()&&!user.isSample&&user.role!=='parent';
   const home=(cls='btn')=>eligible()&&supported()?action('device-in','Check in','CalendarCheck',cls):'';
-  const settings=()=>member()?action('devices','Passkeys','KeyRound'):'';
-  const login=()=>supported()?'<button type="submit" class="btn" id="pass-login" formnovalidate>'+icon('KeyRound',18)+'Sign in with a passkey</button>':'';
+  const shortcut=()=>member()?[['devices','Fingerprint & face sign-in','Fingerprint']]:[];
+  const settings=()=>member()?'<section class="quickAccess"><div class="quickTitle">'+icon('Fingerprint',26)+
+    '<h3>Fingerprint &amp; face sign-in</h3></div><p>Use a passkey on your own device to sign in quickly. Your password still works.</p>'+
+    action('devices','Set up or manage passkeys','KeyRound','btn small')+'</section>':'';
+  const login=()=>supported()?'<button type="submit" class="btn" id="pass-login" formnovalidate>'+
+    icon('Fingerprint',22)+'<span>Sign in with a passkey<small>Use your fingerprint, face or screen lock</small></span></button>':'';
+  async function platformReady(){
+    if(!supported())return false;
+    // Optional browser capability probe. Absence of the probe is not evidence of missing hardware.
+    try{return await window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable?.()!==false;}
+    catch{return true;}
+  }
   const available=(kind,cls,date)=>eligible()&&can(kind)&&date===today()&&
     (kind==='staffattendance'||(kind==='attendance'&&!!byId('classes',cls)&&!sampleRow(byId('classes',cls))));
   const alertText='<p data-device-error role="alert" class="loginMessage pad" hidden></p>';
@@ -1106,7 +1125,7 @@ const DeviceUI=(()=>{
     const active=()=>owner===user&&box.isConnected&&$('#dialog').open;
     async function task(work){
       if(!active()||box.getAttribute('aria-busy')==='true'||enforceIdle())return;
-      const inputs=Array.from(box.querySelectorAll('button,input')).filter(el=>!el.disabled);
+      const inputs=Array.from(box.querySelectorAll('button,input,select')).filter(el=>!el.disabled);
       inputs.forEach(el=>el.disabled=true);
       box.setAttribute('aria-busy','true');
       try{await work();}
@@ -1124,24 +1143,32 @@ const DeviceUI=(()=>{
   }
   async function manage(){
     if(!member())return;
-    const {box,active,task}=screen('Passkeys','');
+    const {box,active,task}=screen('Fingerprint & face sign-in','');
+    $('#dialog').classList.add('quickDialog');
+    const platform=platformReady();
     const load=async()=>{
       box.innerHTML='<p role="status">Loading your passkeys…</p>'+alertText;
       let list;
       try{list=await Cloud.device('list');if(!Array.isArray(list?.keys))throw Error('Unable to read your passkeys.');}
       catch(e){if(active())box.innerHTML='<p>Could not load passkeys.</p>'+alertText+action('devices','Retry','RefreshCw','btn small');throw e;}
       if(!active())return;
+      const builtIn=await platform;
+      if(!active())return;
       const keys=list.keys;
       const records=keys.map((k,i)=>'<div class="deviceRow"><div><strong>'+esc(k.label||'Passkey')+'</strong>'+
         '<div class="muted small">Added '+esc(fmtDate(isoDay(new Date(k.created))))+'</div></div>'+
         '<button type="button" class="btn small danger" data-remove-key="'+i+'" aria-label="Remove '+esc(k.label||'passkey')+'">Remove</button></div>').join('');
-      const add=!supported()?'<p class="st-note">To add a passkey, open the portal in a compatible browser over HTTPS on your personal device.</p>':
-        '<form id="newDeviceKey" class="stack"><div><h3>Add a passkey</h3><p class="muted small">Sign in with your password and return here within 10 minutes. Use a private device that only you can unlock.</p></div>'+
-        '<label>Passkey name<input type="text" name="label" placeholder="My phone" maxlength="40" required autocomplete="off"></label>'+
-        '<label class="deviceConsent"><input type="checkbox" required name="privateDevice"><span>I want to use a passkey on my personal device.</span></label>'+
-        '<button type="submit" class="btn primary">'+icon('KeyRound',17)+'Add passkey</button></form>';
-      box.innerHTML='<p class="explain">Your device checks your face, fingerprint or screen lock. The school never receives a face scan, fingerprint or device PIN.</p>'+
-        (records?'<div>'+records+'</div>':'<p class="muted small">No passkeys registered yet.</p>')+
+      const add=!supported()?'<p class="st-note">Open this portal over HTTPS in a browser that supports passkeys. You can still sign in with your password.</p>':
+        '<form id="newDeviceKey" class="stack"><div><h3>Register a passkey</h3><p class="small muted">Use this option within 10 minutes of signing in with your password.</p></div>'+
+        (builtIn?'':'<p class="st-note">No built-in screen lock is available to this browser. Set one up in device settings or use another passkey option.</p>')+
+        '<label>Where to save your passkey<select name="authenticator">'+
+          (builtIn?'<option value="platform">This device</option>':'')+
+          '<option value="any">Other passkey options</option></select></label>'+
+        '<label>Device name<input type="text" name="label" placeholder="My phone" maxlength="40" required autocomplete="off"></label>'+
+        '<label class="deviceConsent"><input type="checkbox" required name="privateDevice"><span>Only I can unlock this device. I want to use it to sign in.</span></label>'+
+        '<button type="submit" class="btn primary">'+icon('Fingerprint',20)+'Register passkey</button></form>';
+      box.innerHTML='<div class="quickInfo">'+icon('Fingerprint',28)+'<p>Set up a fingerprint or face in your device settings first. Your device may also accept a PIN. Angeda never receives your fingerprint, face scan or PIN.</p></div>'+
+        (records?'<div><h3>Registered passkeys</h3>'+records+'</div><p class="muted small">Next time, choose <strong>Sign in with a passkey</strong> on the welcome screen.</p>':'')+
         (keys.length?home():'')+alertText+add;
       const form=box.querySelector('form');
       if(form)form.onsubmit=e=>{
@@ -1149,9 +1176,10 @@ const DeviceUI=(()=>{
         const label=form.elements.label.value.trim();
         if(!label||!form.elements.privateDevice.checked)return toast('Name your passkey and confirm this is your personal device.');
         void task(async()=>{
-          await Cloud.device('register',{label});
+          const result=await Cloud.device('register',{label,platform:form.elements.authenticator.value==='platform'});
+          if(!result?.ok)throw Error('Could not confirm registration. Reopen this panel to check your passkeys.');
           if(!active())return;
-          toast('Passkey added.');
+          toast('Passkey registered. You can now use quick sign-in.');
           await load();
         });
       };
@@ -1225,7 +1253,7 @@ const DeviceUI=(()=>{
       };
     });
   }
-  return {login,settings,home,available,manage,checkIn,share};
+  return {login,settings,shortcut,home,available,manage,checkIn,share};
 })();
 
 function policyLinks(){return '<span class="policyLinks">'+action('privacy','Privacy Policy','','gtext')+'<i></i>'+action('cookies','Cookie Policy','','gtext')+'</span>'}
@@ -1245,6 +1273,9 @@ function policy(which){
  <h3>Optional passkeys and attendance</h3>
  <p>Use passkeys only on a personal device. Your device may check your face, fingerprint or PIN. The school receives a public credential and verification result. It stores the credential identifier, public key, name and registration details. The school does not receive your fingerprint, facial scan or PIN.</p>
  <p>For attendance, a registered passkey and a short-lived register code confirm a check-in. The school records your attendance and keeps the activity in its history. A check-in alone cannot prove physical presence. Staff can also mark attendance manually. You can remove a passkey under Settings and continue using your password.</p>
+ <h3>Angeda StarBot</h3>
+ <p>StarBot uses a public school guide and study tools. It cannot search your school records. Do not include personal details or secrets. The chat stays on this page until you clear it, leave or sign out. Closing the panel keeps it open for later in this session. General questions can use the browser’s on-device AI on supported devices. Answers may contain mistakes.</p>
+ <p>Account memory is off by default. If you turn it on, the school stores your reply preference and up to six recent topic labels for your account. It stores no chat transcript. Use Chat settings to clear the current chat or forget saved topics and switch memory off.</p>
  <h3>Admission enquiries</h3><p>Guardians can apply without a school account. We keep application details for review, log uploads and access to private scans, and use a temporary masked network identifier to limit repeated applications. Contact the school to correct an application, ask about retention or request deletion. No applicant receives a sign-in or pupil record automatically.</p>
  <h3>Children and sensitive information</h3>
  <p>We receive information from pupils, guardians and authorised school staff. Adults should explain this notice to children in age-appropriate language. The school must identify the lawful reason for each use, obtain parental or guardian permission where required and limit sensitive details to what is necessary. Contact us about optional information or withdrawal of consent. Missing essential details may prevent enrolment, safe care or access to a service.</p>
@@ -1279,6 +1310,7 @@ async function install(){
 function exitKey(){return 'angeda.exit.'+(location.pathname||'/').replace(/index\.html$/,'')}
 let photoIndex=0,ending=false;
 function loginScreen(message=''){
+ starChat.reset();
  document.title='Sign in · Angeda Stars';
  $('#app').className='atgate';
  $('#app').innerHTML=`<main class="gate">
@@ -1309,6 +1341,7 @@ function loginScreen(message=''){
 }
 function logOut(message=''){
  if(ending)return;
+ starChat.reset();
  ending=true;
  const wasCloud=mode==='cloud';mode='';db=blank();loadedRows=null;includeSamples=true;user=null;rights=[];readable=[];listView={};chartDay='';seenNotices=[];routeParams={};route='home';
  closeModal();closeMenu();for(const d of document.querySelectorAll('dialog[open]'))d.close('cancel');
@@ -1333,6 +1366,72 @@ setInterval(enforceIdle,15000);document.addEventListener('visibilitychange',enfo
 
 window.addEventListener('offline',()=>{if(mode==='cloud')toast('Offline · reconnect to save changes');if(mode==='cloud')document.querySelectorAll('.mode span').forEach(el=>el.textContent='Offline')});
 window.addEventListener('online',()=>{if(mode==='cloud'){toast('Back online · refresh to load any changes');document.querySelectorAll('.mode span').forEach(el=>el.textContent='Supabase')}});
+
+// The optional public guide is downloaded only when opened. It receives a single
+// account-scoped preference operation and never receives the signed-in workspace.
+const starChat=(()=>{
+ const button=$('#star-launch'),panel=$('#star-chat');
+ let ready,controller,version=0;
+ function prepare(){
+   if(ready)return ready;
+   const source=$('link[rel="school-assistant"]');
+   const file=document.createElement('script');
+   file.src=source.href;
+   file.integrity=source.getAttribute('integrity');
+   ready=new Promise((resolve,reject)=>{
+     file.onerror=()=>{ready=null;file.remove();reject(Error())};
+     file.onload=()=>resolve(AngedaAssistant);
+   });
+   document.head.appendChild(file);
+   return ready;
+ }
+ function size(){
+   const v=window.visualViewport;
+   if(panel.hidden||!v)return;
+   panel.style.setProperty('--vh-chat',v.height+'px');
+   panel.style.setProperty('--keyboard',Math.max(0,innerHeight-v.height-v.offsetTop)+'px');
+ }
+ function close(focus=true){
+   panel.hidden=true;
+   button.setAttribute('aria-expanded','false');
+   button.setAttribute('aria-label','Open Angeda StarBot');
+   window.visualViewport?.removeEventListener('resize',size);
+   window.visualViewport?.removeEventListener('scroll',size);
+   if(focus)button.focus({preventScroll:true});
+ }
+ function reset(){
+   version++;
+   controller?.dispose();
+   controller=null;
+   close(false);
+   button.disabled=false;
+   button.removeAttribute('aria-busy');
+ }
+ button.addEventListener('click',async()=>{
+   if(!panel.hidden){close();return}
+   const at=version;
+   button.disabled=true;button.setAttribute('aria-busy','true');
+   try{
+     const mod=await prepare();
+     if(at!==version||ending)return;
+     const signed=mode==='cloud'&&!!user;
+     if(!controller)controller=mod.mount(panel,signed?options=>{
+       if(at!==version||!user||mode!=='cloud')throw Error();
+       return Cloud.assistantOptions(options);
+     }:null,close);
+     button.setAttribute('aria-expanded','true');button.setAttribute('aria-label','Close Angeda StarBot');
+     panel.hidden=false;
+     window.visualViewport?.addEventListener('resize',size);
+     window.visualViewport?.addEventListener('scroll',size);
+     size();controller.open();
+   }catch{
+     if(at===version){reset();toast('Could not open StarBot. Check your connection and reload.')}
+   }finally{if(at===version){button.disabled=false;button.removeAttribute('aria-busy')}}
+ });
+ window.addEventListener('pagehide',reset);
+ return {reset};
+})();
+
 // Start loading the workspace as the member fills in the sign-in form.
 // Public applications and help do not need registers, reports or finance.
 let pendingModules;
@@ -1354,14 +1453,15 @@ document.addEventListener('focusin',e=>{
 });
 document.addEventListener('submit',async e=>{
  const f=e.target;if(f.dataset.login!=='yes')return;e.preventDefault();
- const msg=f.querySelector('.loginMessage'),submit=f.querySelector('button[type=submit]'),{url,key}=SCHOOL_PROJECT;
+ const msg=f.querySelector('.loginMessage'),submit=e.submitter||f.querySelector('button[type=submit]'),{url,key}=SCHOOL_PROJECT;
  const err=m=>{msg.hidden=false;msg.textContent=m};
  if(submit.disabled||user)return;
  submit.disabled=true;msg.hidden=true;
  f.querySelectorAll('button').forEach(b=>b.disabled=true);submit.setAttribute('aria-busy','true');
  try{
   const ready=prepareSchool();
-  const pkg=await Cloud.connect(url,key,f.email.value,f.password.value,e.submitter?.id==='pass-login');
+  const quick=submit.id==='pass-login';
+  const pkg=await Cloud.connect(url,key,quick?'':f.email.value,quick?'':f.password.value,quick);
   if(!await ready){
     await Cloud.logout();
     throw Error('The school tools could not load. Check your connection and reload the page.');
@@ -1436,9 +1536,9 @@ async function dispatch(code){
    input.type=show?'text':'password';btn.setAttribute('aria-label',show?'Hide password':'Show password');btn.setAttribute('aria-pressed',String(show));break
  }
  case 'loginhelp':modal('Sign-in help',`<div class="notice stack">
- <h3>Signing in</h3><p>Students must enter the student ID on their school record and their password. Email and phone sign-in are unavailable for students.</p><p>Parents and staff use their school ID, registered phone number or existing email with their password. Ugandan mobile numbers can start with 07 or +2567. Ask the school office for your ID or to update a phone number.</p>
+ <h3>Signing in</h3><p>For password sign-in, students enter the student ID on their school record and their password. Email and phone sign-in are unavailable for students.</p><p>Parents and staff use their school ID, registered phone number or existing email with their password. Ugandan mobile numbers can start with 07 or +2567. Ask the school office for your ID or to update a phone number.</p>
  <div>${action('probe','Check connection','Cloud')}<p id="connectionStatus" role="status"></p></div>
- <h3>How do I use my face or fingerprint?</h3><p>Sign in with your password on your own device. Within ten minutes, open Settings, then Passkeys. Add a passkey and follow the device prompt. Next time choose Sign in with a passkey. Your device may also accept a screen lock. Never register on a shared school computer.</p>
+ <h3>How do I use my face or fingerprint?</h3><p>Sign in with your password on your own device. Within ten minutes, choose Fingerprint &amp; face sign-in from your account menu or Settings. Name your device, confirm it is private and choose Register passkey. Follow your device’s instructions. Next time choose Sign in with a passkey. Your device may also accept a screen lock. Never register on a shared school computer.</p>
  <h3>Do I need an authenticator?</h3><p>Two-step verification is optional unless you have enabled it or the school requires it for your individual account. To turn it on or off, choose Settings → Two-step verification. Turning it off requires a fresh code. Enter the long setup key in your authenticator app. Enter the six-digit code from that app here.</p>
  <h3>Forgot your password or lost your authenticator?</h3><p>After verifying your identity, the school administrator can reset a forgotten password. This leaves two-step verification in place. Contact the school office in Nakawuka for help with an authenticator. To change your own password, sign in and open Settings → Change password. Never share a password, setup key or verification code.</p>
  <h3>Missing a class or student?</h3><p>Ask the administrator to verify your role and any class or pupil links under Settings → Manage access.</p>
@@ -1538,7 +1638,7 @@ function watchPortalUpdates(){
    });
    if(current||previous!==target||ending)return;
    const login=$('form[data-login="yes"]');
-   if(!user&&!busy&&!mode&&login&&!document.hidden&&navigator.onLine!==false&&
+   if(!user&&!busy&&!mode&&login&&$('#star-chat').hidden&&!document.hidden&&navigator.onLine!==false&&
       !document.querySelector('dialog[open]')&&!login.contains(document.activeElement)&&
       !login.querySelector('button:disabled')&&
       !Array.from(login.querySelectorAll('input')).some(input=>input.value)){
