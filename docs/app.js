@@ -25,7 +25,7 @@ const defaultSettings = () => ({id:'school',name:'Angeda Stars Nursery & Primary
 const config = () => ({...defaultSettings(),...db.settings[0]});
 const kinds='students teachers classes attendance marks lessons timetable invoices payments accounts entries budgets bursaries payroll fees settings events notices boarding medical meals transport assets stock procurement stafflogs admissions parents messages library conduct grading staffattendance rollcall dorms routes'.split(' ');
 const blank=()=>Object.fromEntries(kinds.map(k=>[k,[]]));
-// Saving, changing access or switching sample views replaces the affected arrays.
+// Saving, changing access or changing register filters replaces the affected arrays.
 // Keys are weak so an old view cannot keep its records alive.
 const registerIndexes=new WeakMap();
 function byId(kind,id){
@@ -118,8 +118,7 @@ function workbookBytes(rows) {
 function exportXlsx(filename,rows){
  if(!user||enforceIdle())return;
  try{
-  const prefix=canManageSamples()&&includeSamples&&!['finance','accounts','payroll','leadership'].includes(route)?'Samples-visible-':'';
-  download(prefix+filename.replace(/\.(csv|xlsx)$/i,'')+'.xlsx',new Blob(workbookBytes(rows),{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}))
+  download(filename.replace(/\.(csv|xlsx)$/i,'')+'.xlsx',new Blob(workbookBytes(rows),{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}))
  }catch(err){toast(err.message)}
 }
 function canFile(k,r){
@@ -224,14 +223,10 @@ function communications14(kind,id){
 }
 
 function csv(name,rows){
- if(canManageSamples()&&includeSamples&&['attendance','academics','timetable','reports'].includes(route))
-    name='Samples-visible-'+name;
  const cell=s=>'"'+(Number.isFinite(s)?String(s):String(s??'').replace(/^(\s*[=+@-]|[\t\r\n])/,"'$1")).replace(/"/g,'""')+'"';
  download(name+(/\.csv$/i.test(name)?'':'.csv'),'\ufeff'+rows.map(r=>r.map(cell).join(',')).join('\r\n'),'text/csv;charset=utf-8')
 }
 function printDoc(title,html){
- if(canManageSamples()&&includeSamples&&['attendance','academics','timetable','reports'].includes(route))
-    html='<p><strong>Sample records are visible. Hide samples before printing official reports.</strong></p>'+html;
  const s=config(),sheet=$('#print');
  // A normal image is printed even when the browser omits background graphics.
  sheet.innerHTML='<img class="printmark" src="icon-512.png" alt="" aria-hidden="true" decoding="sync">'+
@@ -266,21 +261,12 @@ function assemble(data){
 // All rows come from the authorised RPC. Scoping changes just the visible copy.
 let loadedRows=null,includeSamples=true,scopeVersion=0,removingSamples=false;
 const sampleRow=r=>r?._sample===true;
-const sampleLabel=r=>sampleRow(r)&&canManageSamples()&&!String(r?.name||'').endsWith('(Sample)')?'<span class="sampleTag">Sample</span>':'';
-const recordName=r=>(r?.name||'')+(sampleRow(r)&&canManageSamples()&&!String(r?.name||'').endsWith('(Sample)')?' · Sample':'');
+const recordName=r=>r?.name||'';
 function scopeRows(all){
  loadedRows=all;
  db=canManageSamples()&&!includeSamples
     ?Object.fromEntries(kinds.map(k=>[k,all[k].filter(row=>!sampleRow(row))]))
     :all;
-}
-function sampleScopeBar(){
- if(!canManageSamples())return '';
- const moneyPage=['finance','accounts','payroll','leadership'].includes(route);
- const label=route==='leadership'?'The overview uses school records only.':moneyPage?'Finance always excludes sample records.':includeSamples?'Counts include sample records.':'Sample records are hidden.';
- return '<aside class="sampleScopeBar" aria-label="Sample record visibility">'+
-   '<span>'+icon('UsersRound',16)+esc(label)+'</span>'+
-   (moneyPage?'':action('toggle-samples',includeSamples?'Hide samples':'Show samples','','sampleToggle'))+'</aside>';
 }
 function toggleSamples(){
  if(!canManageSamples()||!loadedRows||busy||removingSamples)return;
@@ -516,7 +502,8 @@ const Cloud = (() => {
     const c = await session();
     try {
       const value = await (action==='load'?workspace(c):rpc(c, action, changes));
-      if(action==='commit'||action==='remove-samples'){
+      if(action==='commit'||action==='delete-person'){
+        if(action==='delete-person')c.snapshot=null;
         c.editVersion=(c.editVersion||0)+1;
         c.loading=null;
       }
@@ -797,7 +784,8 @@ const Cloud = (() => {
     },
     audit: (before=null) => run('audit',[{v:7,before}]),
     samples: () => run('samples'),
-    removeSamples: () => run('remove-samples',[{confirm:'REMOVE SAMPLES'}]),
+    reviewPerson: record=>run('review-person',[record]),
+    deletePerson: record=>run('delete-person',[record]),
     sampleAccess: ({id,revision,enabled}) => run('sample-access',[{id,revision,enabled}]),
     minimumPasswordLength,
     async password(newPassword) {
@@ -1030,14 +1018,14 @@ const PhoneAlerts = (() => {
    if(!can('notices'))return '';
    let field='';
    if(canManageSamples()&&includeSamples){
-     field=r.id?'<p class="full explain">Recipients · '+(sampleNotice(r)?'Sample accounts only':'School accounts')+'</p>':
-       '<label class="full"><span>Recipients</span><select name="sampleNotice"><option value="school">School accounts</option><option value="sample">Sample accounts only</option></select></label>'
+     field=r.id?'<p class="full explain">Recipients · '+(sampleNotice(r)?'Restricted register only':'School accounts')+'</p>':
+       '<label class="full"><span>Recipients</span><select name="sampleNotice"><option value="school">School accounts</option><option value="sample">Restricted register only</option></select></label>'
    }
    return field+(maySend()?'<p class="full explain">Saving publishes the notice to the selected audience. You can send a phone alert separately after saving.</p>':'')
  }
  function noticeScope(r){
    const groups={Staff:'Staff',Families:'Parents and students',Everyone:'Everyone'};
-   return (sampleNotice(r)?'Sample accounts only':'School accounts')+' · '+(groups[r.audience]||'Unknown audience')
+   return (sampleNotice(r)?'Restricted register only':'School accounts')+' · '+(groups[r.audience]||'Unknown audience')
  }
  function sendButton(r){
    return maySend()&&r&&['Everyone','Staff','Families'].includes(r.audience)&&Number.isSafeInteger(r._rev)&&r._rev>0?
@@ -1416,7 +1404,7 @@ async function dispatch(code){
  case 'history':go('students',{filters:{studentId:a},tab:'conduct'});break;
  case 'view':viewRecord(a,b);break;
  case 'edit':editRecord(a,b);break;
- case 'delete':deleteRecord(a,b);break;
+ case 'delete':await deleteRecord(a,b);break;
  case 'template':csv('Angeda-Student-Template',[rosterHeader]);break;
  case 'roster':rosterImport();break;
  case 'exportlist':exportList();break;
@@ -1434,7 +1422,6 @@ async function dispatch(code){
  case 'backup':if(isAdmin())confirmDo('Export school records?','This full download includes photos, private pupil, health and financial information. It may use more data. Save it only on a protected school device.',()=>{closeModal();backup()},'Export records');break;
  case 'audit':await auditView();break;
  case 'members':await memberPanel();break;
- case 'samples':await samplePanel();break;
  case 'toggle-samples':toggleSamples();break;
  case 'logout':logOut();break;
  case 'photo':{

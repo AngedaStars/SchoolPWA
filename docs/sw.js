@@ -1,4 +1,4 @@
-// Build c834ff2ef3ecaa0e. A live school always needs a fresh session and connection.
+// Build d510a13a9633058b. A live school always needs a fresh session and connection.
 // Clear old shell caches without navigating windows that may have unsaved forms.
 self.addEventListener('install', event=>event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate', event=>event.waitUntil((async()=>{
@@ -10,7 +10,7 @@ self.addEventListener('activate', event=>event.waitUntil((async()=>{
 
 // Only content-versioned public files may use the browser's existing HTTP cache.
 // Keep navigation fresh and never handle Supabase, form requests or private records.
-const staticFiles=["Inter.woff2?v=535be0f7e117","app.css?v=b15f90769957bc","app.js?v=3859c92882ba90","courtyard.webp?v=dea34c619ebe","front-small.webp?v=1610fdbee870","front.webp?v=dfa29590ab6f","modules.js?v=a8687a021e5dc2"];
+const staticFiles=["Inter.woff2?v=535be0f7e117","app.css?v=542c4d66f59a55","app.js?v=8614c6acc04e32","courtyard.webp?v=dea34c619ebe","front-small.webp?v=1610fdbee870","front.webp?v=dfa29590ab6f","modules.js?v=587177712360fc"];
 const assets=new Set(staticFiles.map(path=>new URL(path,self.registration.scope).href));
 self.addEventListener('fetch',event=>{
  const request=event.request;

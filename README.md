@@ -47,7 +47,7 @@ Use **Need help? → Check connection** to test the GitHub Pages site without si
 2. Verify the member’s identity, email ownership and access to the requested records. Within 30 minutes of signing in, the administrator can open **Settings → Manage access → Create member**. For an existing confirmed sign-in, use **Grant access**. A register entry alone does not provide access.
 3. Check the role, classes, subjects and linked children. Select **Review access**. For a new sign-in, choose **Generate a unique password automatically** or **Choose a password myself**. Give the member their password privately while the result is visible. It cannot be retrieved later.
 4. Members can choose **Settings → Change password** at any time. Replace temporary passwords promptly. The app requires at least six characters for teachers and pupils and twelve for other roles. [Supabase password rules](https://supabase.com/docs/guides/auth/password-security) may require more.
-5. After checking identity, an administrator can select **Reset password** beside an eligible active account in **Manage access** or **Sample accounts**. This ends previous school sessions and disconnects the member’s phone alerts. Two-step verification stays in place. Contact the project owner for lost authenticators or administrator and director recovery.
+5. After checking identity, an administrator can select **Reset password** beside an eligible active account in **Manage access**. This ends previous school sessions and disconnects the member’s phone alerts. Two-step verification stays in place. Contact the project owner for lost authenticators or administrator and director recovery.
 
 ### Member sign-in
 
@@ -55,7 +55,7 @@ Students sign in with the student ID on their linked record and their password. 
 
 Two-step verification is optional by default for every role. A code is required once you have enabled it or if the school specifically requires it for your account. During setup, enter the long private key in your authenticator app. In the portal, type or paste the current six-digit code from that app. Spaces and hyphens are accepted. Keep your setup key private. To stop using a voluntary authenticator, sign in, select **Settings → Two-step verification → Turn off**, and verify with the next code from your app. Sign in again with your password. If you lose the authenticator, ask the school office for identity-checked recovery.
 
-In **Settings → Manage access**, an administrator can look up an ID and use **Sign-in details** to change it or register a phone number. Use **Sample accounts** for fictional members. Verify the number belongs to one person. Leave shared numbers blank and clear old numbers when they change. The portal accepts local Ugandan and international formats. A contact number on a school record does not automatically become a sign-in number.
+In **Settings → Manage access**, an administrator can look up an ID and use **Sign-in details** to change it or register a phone number. Verify the number belongs to one person. Leave shared numbers blank and clear old numbers when they change. The portal accepts local Ugandan and international formats. A contact number on a school record does not automatically become a sign-in number.
 
 When creating an adult account, leave the ID blank to assign one automatically. Give the member their ID privately. An account still needs its own confirmed email for Supabase Auth. Keep the sign-in service, its private database and credentials outside this repository.
 
@@ -67,7 +67,7 @@ Under **Settings → Manage access**, select the teacher, choose each class and 
 
 For class teacher printing, use one active teaching record in **Teachers & staff** with the same verified email as the account. In **Classes**, choose that staff member as **Class teacher**. The account must also have access to that class. Confirm the assignment before sharing access. Duplicate email matches disable teacher printing until corrected.
 
-**Academics → Report cards** opens the selected pupil’s full card. Teachers can see cards for pupils in their assigned classes. Only the assigned class teacher gets the teacher print action, which checks the assignment again. Existing school leadership and family permissions still apply. The school crest appears behind printed documents. Use A4 and hide sample records before printing official documents.
+**Academics → Report cards** opens the selected pupil’s full card. Teachers can see cards for pupils in their assigned classes. Only the assigned class teacher gets the teacher print action, which checks the assignment again. Existing school leadership and family permissions still apply. The school crest appears behind printed documents. For official reports choose **Settings → Data management → Show official register only** before printing on A4.
 
 ### Using Academics
 
@@ -81,7 +81,7 @@ For class teacher printing, use one active teaching record in **Teachers & staff
 
 ### Personal passkeys and attendance
 
-1. Use only a private device and a personal school account. Within ten minutes of signing in with a password, choose **Settings → Passkeys**. Name the passkey, confirm that the device is private and follow the device prompt. Keep your password for recovery. Remove lost passkeys under **Settings → Passkeys**. Sample accounts cannot enrol.
+1. Use only a private device and a personal school account. Within ten minutes of signing in with a password, choose **Settings → Passkeys**. Name the passkey, confirm that the device is private and follow the device prompt. Keep your password for recovery. Remove lost passkeys under **Settings → Passkeys**. Passkey enrolment is available to personal school accounts.
 2. Choose **Sign in with a passkey** in a compatible browser. The device or passkey provider verifies a face, fingerprint or screen lock. The school service stores the public credential, its name and usage information. It receives no face or fingerprint scan. An enabled authenticator still applies. Passkeys are specific to the site address.
 3. On today's class or staff register, select **Open check-in**. Show the eight-character code only in the room. Each learner or staff member signs in on their own device, chooses **Check in** on Home and verifies their own passkey. The code expires in five minutes. Opening a new code replaces the previous one. A different authorised staff member must open the register for your own check-in. Staff need one active staff record matching the verified account email.
 4. Refresh the register and check physical attendance. The code and passkey verify the account, not physical presence. Existing marks are preserved. Record late arrivals, corrections and attendance for people without devices manually. Never pass a shared fingerprint scanner around a class for passkey registration.
@@ -95,7 +95,7 @@ We recommend two-step verification for anyone who can access confidential record
 - A different director reviews fee relief and reversals. If only one director is available, an administrator or bursar should submit requests.
 - Payroll needs a preparer, an independent director and a separate paying bursar. A purchase needs four distinct people to request, approve, receive and record payment. Verify approved rates and opening balances independently. The portal records payments already made.
 - **Academics → Syllabus** tracks targets against completed lesson plans. Configure assessment types and grading before marks are recorded. Rankings start off. Only an administrator or director can enable them with an approval reference.
-- **Director’s overview** displays filtered school totals. Compare the results with the registers and export to Excel, CSV or print. The dashboard excludes sample rows.
+- **Director’s overview** displays filtered school totals. Compare the results with the registers and export to Excel, CSV or print. The overview uses the official register only.
 - Review guardian links before posting to the family inbox. SMS and email are drafts. Send urgent messages using the school's established emergency procedure as well.
 
 This release depends on the matching private database changes and admissions service. A change of host requires updating and testing allowed origins in the school services, installation links and phone subscriptions. Follow [GitHub's security guidance](https://docs.github.com/en/pages/getting-started-with-github-pages/securing-your-github-pages-site-with-https) before handling passwords or pupil information.
@@ -110,7 +110,11 @@ Choose **Check delivery** to read the latest counts without sending another aler
 
 ## Test accounts
 
-Under **Settings → Sample accounts**, authorised administrators can check parent and pupil links or disable test accounts. For notification tests, show samples and choose **Sample accounts only** before saving the notice. Select **Hide samples** when preparing school reports. School finance totals exclude sample transactions. The administrator can remove the sample group after testing through the confirmation in Settings.
+**Settings → Manage access** lists all school users. To remove an individual from the initial group of 10 learners, 5 parents and 5 teachers, sign in as administrator and choose **Delete user**. Review the linked records and type `DELETE` to confirm. Use **Suspend access** instead to block sign-in temporarily. Access changes need a sign-in within the past 30 minutes.
+
+Deleting a learner removes their results, attendance and linked entries. Siblings keep their marks. A parent without any remaining children is suspended. Removing a parent leaves student records and their separately recorded emergency contacts in place. Removing a teacher unassigns classes and clears the associated timetable entries. Classes and results are retained. Deletion ends school access and leaves the underlying authentication identity and audit history in place.
+
+For the initial accounts, use **Academics → Report cards** or **Performance** and select Primary 1 to Primary 5, Term 3 of 2026. Their generated marks are available to administrators and directors, plus linked accounts within their permissions. These logins remain isolated from the official register. For notifications, choose **Restricted register only** to reach this group. The official backup, director’s overview and school finance totals exclude their data.
 
 ## Maintaining the release
 
@@ -126,6 +130,7 @@ node --check docs/app.js
 node --check docs/modules.js
 node --check docs/sw.js
 node tools/check-loading.cjs
+node tools/check-directory.cjs
 node tools/check-signin.cjs
 node tools/check-passkeys.cjs
 node tools/check-exams.cjs

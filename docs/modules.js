@@ -59,7 +59,7 @@ const study = (() => {
   const table = (head,rows) => `<div class="tablewrap"><table><thead><tr>${head.map(h=>`<th scope="col">${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
   const row = (cols,labels=[]) => '<tr>'+cols.map((c,i)=>'<td'+(labels[i]?' data-heading="'+esc(labels[i])+'"':'')+'>'+c+'</td>').join('')+'</tr>';
   const plainTable = data => table(data[0], data.slice(1).map(r=>row(r.map(x=>esc(x??'—')))));
-  const person = x=>`<div class="bar st-person">${avatar(x)}<div><strong>${esc(x.name)}</strong>${sampleLabel(x)}<div class="muted small">${esc(x.code||'')}</div></div></div>`;
+  const person = x=>`<div class="bar st-person">${avatar(x)}<div><strong>${esc(x.name)}</strong><div class="muted small">${esc(x.code||'')}</div></div></div>`;
   const section = (title,body,buttons='') => `<section class="panel"><div class="pad bar between"><h2>${esc(title)}</h2><div class="bar">${buttons}</div></div>${body}</section>`;
   const toolbar = content=>`<div class="st-controls panel pad">${content}</div>`;
   const head = (title,subtitle,buttons='')=>`<div class="pagehead"><div><h1>${esc(title)}</h1><p class="muted">${esc(subtitle)}</p></div><div class="bar">${buttons}</div></div>`;
@@ -534,7 +534,7 @@ const study = (() => {
     const key=levelKey(currentClass), members=streamMembers(currentClass);
     s.studyClass=groups.get(key).id;
     s.studyStream=combine&&s.allStreams===key?'':s.classId;
-    const choices=[...groups.values()].map(c=>[c.id,c.levelName?c.levelName+(sampleRow(c)?' · Sample':''):recordName(c)]);
+    const choices=[...groups.values()].map(c=>[c.id,c.levelName?c.levelName:recordName(c)]);
     const streams=members.map(c=>[c.id,c.stream||recordName(c)]);
     if(combine&&members.length>1)streams.unshift(['','All streams']);
     return filter('studyClass','Class',choices)+(members.length>1||currentClass.stream?filter('studyStream','Stream',streams):'');
@@ -784,7 +784,7 @@ const study = (() => {
       '<p class="muted small">The exam carries the remaining weight.</p>'+
       input('weight','Continuous assessment weight (%)','number',rules.weight,'required min="0" max="100"')+
       input('caTypes','CA assessment types, separated by commas','text',(rules.caTypes||[]).join(', '),'maxlength="280" placeholder="Quiz, Project, Midterm" '+(locked?'readonly':''))+
-      '<p class="muted small">'+(locked?'Types are locked because this term already contains real CA marks.':'Optional. Choose up to six assessment types before the first real CA mark. All types count equally towards CA. Leave blank for a single score. Sample classes retain a single CA score.')+'</p>')+
+      '<p class="muted small">'+(locked?'Types are locked because this term already contains real CA marks.':'Optional. Choose up to six assessment types before the first real CA mark. All types count equally towards CA. Leave blank for a single score.')+'</p>')+
       (manager?field('Grading approval reference (internal)', '<input type="text" name="gradePolicy" maxlength="120" placeholder="e.g. Academic committee minute 12" value="'+esc(rules.gradePolicy||'')+'">')+
       select('showRank','Class ranking for academic leaders',[['off','Off'],['on','Permitted by approved policy']],rules.showRank===true?'on':'off'):'<p>Class ranking is '+(rules.showRank===true?'on':'off')+'. Only the administrator or director can change the ranking policy.</p>')+
       '<p class="muted small">Ranking requires approval and appears under Trends &amp; support for leaders. Only complete results for the current class roster count.</p>'+
@@ -854,7 +854,7 @@ const study = (() => {
       '<h2>'+esc(school.name)+'</h2><p>'+esc(school.location)+'</p>'+
       '<p class="rc-contact">'+contacts.map(t=>'<span>'+esc(t)+'</span>').join('')+'</p></div></header>'+
       '<div class="rc-band"><h1 class="rc-title">'+esc(reportTitle(mode))+'</h1>'+
-      '<strong>'+esc([sampleRow(p)?'Sample':'',p.category].filter(Boolean).join(' · '))+'</strong></div>'+
+      '<strong>'+esc(p.category||'')+'</strong></div>'+
       '<dl class="rc-identity">'+identity.map(pair).join('')+'</dl>';
     const completed=[],totals=sets.map(()=>[]),subjectTotals=[];
     const rows=subjects.map(subject=>{
@@ -1019,7 +1019,7 @@ const study = (() => {
     const list=view==='comments',batch=print==='class';
     if(print&&(list||!tools.querySelector(batch?'[data-study="rc-batch"]':'[data-study="card"]')))return;
     const targets=batch?people.filter(p=>p.status==='Active'&&sampleRow(p)===sampleRow(student)):[student];
-    if(batch&&(!targets.length||!confirm('Print '+targets.length+(sampleRow(student)?' sample':'')+' report cards for active learners in '+className(ctx.classId)+'?')))return;
+    if(batch&&(!targets.length||!confirm('Print '+targets.length+' report cards for active learners in '+className(ctx.classId)+'?')))return;
     panel.dataset.loading='1';
     tools.textContent=print?'Checking print access…':'';
     try{
@@ -2873,8 +2873,7 @@ function shell(){
  <div class="dockend">${sees('notices')?notification():''}
  <button class="account" data-act="profile" title="Account and sign out" aria-label="Account and sign out">${avatar(user)}<span class="accountname"><b>${esc(user.name)}</b><small>${esc(roleNames[user.role]||user.role)}</small></span>${icon('ChevronDown',16)}</button></div></aside>
  <div class="workspace${route==='home'&&!family()?' overview':''}"><header class="compactnav">${tool('sidebar','Toggle menu','PanelLeft')}<strong>${pageName(route)}</strong>${schoolMode()}${tool('search','Search','Search')}${sees('notices')?notification():''}</header>
- ${user.isSample===true?'<div class="sampleBanner" role="note"><strong>Sample account</strong> · Use fictional information only.</div>':''}
- ${sampleScopeBar()}<div id="phoneNudge">${PhoneAlerts.prompt()}</div><main id="view"></main></div>`
+ <div id="phoneNudge">${PhoneAlerts.prompt()}</div><main id="view"></main></div>`
 }
 // A foreground check is incremental. Never redraw a register, a dialog or an active search.
 let lastBoardSync=0,boardDay='',checkingBoard=false;
@@ -2935,7 +2934,7 @@ function render(){
 }
 const activeStudents=()=>db.students.filter(s=>s.status==='Active');
 const classNameOf=id=>byId('classes',id)?.name||'Unassigned';
-const classShort=id=>classNameOf(id).replace('Primary ','P').replace(' Class','').replace(' (Sample)',' · S');
+const classShort=id=>classNameOf(id).replace('Primary ','P').replace(' Class','');
 const shortUGX=n=>n>=1e9?num(n/1e9)+'B':n>=1e6?num(n/1e6)+'M':n>=1000?num(n/1000)+'K':num(n);
 const totalOf=(a,k='amount')=>a.reduce((n,x)=>n+Number(x[k]||0),0);
 const validTerm=r=>r.year===config().year&&r.term===config().term;
@@ -2982,7 +2981,7 @@ const eventSample=r=>r._sample===true||r.sampleEvent===true;
 const eventScopes=()=>canManageSamples()&&(typeof includeSamples==='undefined'||includeSamples);
 function eventReach(r){
  const name=r.classId?byId('classes',r.classId)?.name:'';
- return [isAdmin()&&eventSample(r)&&!String(name||'').endsWith('(Sample)')&&'Sample',r.audience||'Everyone',name].filter(Boolean).join(' · ')
+ return [r.audience||'Everyone',name].filter(Boolean).join(' · ')
 }
 function eventClassChoices(forSamples,selected=''){
  const rooms=db.classes.filter(c=>(c._sample===true)===forSamples)
@@ -2994,13 +2993,13 @@ function eventSummary(audience,classId,sample){
  const who=room
   ? {Everyone:'Students, their parents and assigned teachers',Staff:'Assigned teachers',Teachers:'Assigned teachers',Parents:'Parents of students',Students:'Students',Families:'Students and their parents'}[audience]
   : {Everyone:'Everyone',Staff:'All staff, including teachers',Teachers:'Teachers',Parents:'Parents',Students:'Students',Families:'Students and parents'}[audience];
- return (sample?'Sample accounts only. ':'')+who+(room?' in '+room.name:'')+(sample?'. Administrators and directors can also see it.':'. Administrators, directors, the head teacher and deputies can also see it.')
+ return (sample?'Restricted register only. ':'')+who+(room?' in '+room.name:'')+(sample?'. Administrators and directors can also see it.':'. Administrators, directors, the head teacher and deputies can also see it.')
 }
 function eventInputs(r){
  const sample=eventSample(r),audience=r.audience||'Everyone',classId=r.classId||'';
  const scope=eventScopes()?
-  (r.id?'<span class="eventFixed">'+esc(sample?'Sample accounts':'School accounts')+'</span>':
-   '<label class="full"><span>Calendar</span><select name="sampleEvent">'+options([['school','School accounts'],['sample','Sample accounts only']],sample?'sample':'school')+'</select></label>'):'';
+  (r.id?'<span class="eventFixed">'+esc(sample?'Restricted register':'School accounts')+'</span>':
+   '<label class="full"><span>Calendar</span><select name="sampleEvent">'+options([['school','School accounts'],['sample','Restricted register only']],sample?'sample':'school')+'</select></label>'):'';
  return `<label class="full"><span>Event name <em>*</em></span><input name="title" value="${esc(r.title||'')}" maxlength="180" required></label>
  <label><span>Date <em>*</em></span><input type="date" name="date" min="1901-01-01" max="9998-12-31" value="${esc(r.date||today())}" required></label>
  <label><span>Start time (Uganda)</span><input type="time" name="time" value="${esc(r.time||'')}"><small class="muted">Leave blank for all day.</small></label>
@@ -3033,7 +3032,7 @@ function checkEvent(item,fd,old){
  item.sampleEvent=old?eventSample(old):eventScopes()&&fd.get('sampleEvent')==='sample';
  if(!eventGroups.includes(item.audience))throw Error('Select the audience for this event.');
  if(!fd.has('classId'))throw Error('Select a class or choose All classes.');
- if(item.sampleEvent&&!eventScopes())throw Error('Refresh to review your sample accounts.');
+ if(item.sampleEvent&&!eventScopes())throw Error('Refresh to review the selected calendar.');
  const room=byId('classes',item.classId);
  if(item.classId&&(!room||(room._sample===true)!==item.sampleEvent))throw Error('Choose a class from this calendar.');
 }
@@ -3046,7 +3045,7 @@ function eventFilters(filters){
   audiences.add(event.audience||'Everyone');
   if(event.type)categories.add(event.type)
  }
- const rooms=db.classes.filter(c=>classIds.has(c.id)).map(c=>[c.id,c.name+(c._sample&&isAdmin()&&!c.name.endsWith('(Sample)')?' · Sample':'')]);
+ const rooms=db.classes.filter(c=>classIds.has(c.id)).map(c=>[c.id,c.name]);
  const groups=eventGroups.filter(g=>audiences.has(g));
  const types=[...categories].sort();
  // A transfer or an audience change can remove the last option for a filter.
@@ -3062,7 +3061,7 @@ function eventFilters(filters){
   if(Number.isFinite(+date))periods.push([day,eventDayLabel.format(date)])
  }
  return sel('period','All dates',periods)+
-  (eventScopes()?sel('calendar','Both calendars',[['school','School only'],['sample','Samples only']]):'')+
+  (eventScopes()?sel('calendar','Both calendars',[['school','School only'],['sample','Restricted register only']]):'')+
   sel('audience','All audiences',groups)+(rooms.length?sel('classId','All classes',rooms):'')+
   (types.length>1?sel('type','All event types',types):'')
 }
@@ -3078,7 +3077,7 @@ function eventPanel(){
 }
 function recent(){
  const dated=fullDirectory(),list=db.students.slice().sort(dated?(a,b)=>String(b.date||'').localeCompare(a.date||''):(a,b)=>a.name.localeCompare(b.name)).slice(0,5);
- return `<div class="panel recent"><div class="panelhead"><h2>${dated?'Recent students':'Student directory'}</h2>${action('go:students','View all','','link')}</div><div class="tablewrap"><table><thead><tr><th>Student name</th><th>Student ID</th><th>Class</th><th>${dated?'Admission date':'Section'}</th><th>Status</th></tr></thead><tbody>${list.map(s=>'<tr><td><button class="person" data-act="view:students:'+esc(s.id)+'">'+avatar(s)+esc(s.name)+sampleLabel(s)+'</button></td><td>'+esc(s.code)+'</td><td>'+esc(classNameOf(s.classId))+'</td><td>'+(dated?fmtDate(s.date):esc(s.category))+'</td><td>'+badge(s.status,s.status==='Active'?'green':'gray')+'</td></tr>').join('')}</tbody></table>${list.length?'':'<p class="empty">No students to display.</p>'}</div></div>`
+ return `<div class="panel recent"><div class="panelhead"><h2>${dated?'Recent students':'Student directory'}</h2>${action('go:students','View all','','link')}</div><div class="tablewrap"><table><thead><tr><th>Student name</th><th>Student ID</th><th>Class</th><th>${dated?'Admission date':'Section'}</th><th>Status</th></tr></thead><tbody>${list.map(s=>'<tr><td><button class="person" data-act="view:students:'+esc(s.id)+'">'+avatar(s)+esc(s.name)+'</button></td><td>'+esc(s.code)+'</td><td>'+esc(classNameOf(s.classId))+'</td><td>'+(dated?fmtDate(s.date):esc(s.category))+'</td><td>'+badge(s.status,s.status==='Active'?'green':'gray')+'</td></tr>').join('')}</tbody></table>${list.length?'':'<p class="empty">No students to display.</p>'}</div></div>`
 }
 // School dashboard. Render only records and actions the signed-in user can use.
 const hasPage=key=>allowed(allPages.find(p=>p[0]===key));
@@ -3291,7 +3290,11 @@ function campusCanEdit(k,r){
  return !!r&&can(k)&&!['messages','procurement'].includes(k)&&!(k==='admissions'&&r.status==='Admitted')&&
   !(k==='assets'&&r.condition==='Disposed')&&!(k==='boarding'&&r.status==='Returned')
 }
+function linkedPerson(k,r){
+ return sampleRow(r)&&['students','teachers','parents'].includes(k);
+}
 function campusCanDelete(k,r){
+ if(linkedPerson(k,r))return canSetMemberLogin()&&campusCanEdit(k,r);
  return campusCanEdit(k,r)&&k!=='medical'&&!(k==='boarding'&&r.status==='Leave out')&&
   !(['stock','assets'].includes(k)&&r.campusLog)
 }
@@ -3603,10 +3606,10 @@ function recordTable(){
  const rows=data.slice(start,start+pageSize).map(r=>{
   const target=k+':'+r.id;
   const values=fields.map((f,i)=>{const v=valueOf(k,r,f);
-   return '<td data-label="'+esc(labelOf(k,f))+'">'+(i===0?'<button class="person" data-act="view:'+esc(target)+'">'+(['students','teachers','admissions','parents'].includes(k)?avatar(r):'')+esc(v)+sampleLabel(r)+'</button>':['status','reorder','condition'].includes(f)?statusTag(v):'<span class="celltext">'+esc(v===''?'—':v)+'</span>')+'</td>'
+   return '<td data-label="'+esc(labelOf(k,f))+'">'+(i===0?'<button class="person" data-act="view:'+esc(target)+'">'+(['students','teachers','admissions','parents'].includes(k)?avatar(r):'')+esc(v)+'</button>':['status','reorder','condition'].includes(f)?statusTag(v):'<span class="celltext">'+esc(v===''?'—':v)+'</span>')+'</td>'
   });
   const writable=campusCanEdit(k,r);
-  return '<tr>'+values.join('')+'<td class="rowtools">'+tool('view:'+target,'View details','Eye')+(writable?tool('edit:'+target,'Edit','Pencil')+(campusCanDelete(k,r)?tool('delete:'+target,'Remove','Trash2'):''):'')+'</td></tr>'
+  return '<tr>'+values.join('')+'<td class="rowtools">'+tool('view:'+target,'View details','Eye')+(writable?tool('edit:'+target,'Edit','Pencil')+(campusCanDelete(k,r)?tool('delete:'+target,linkedPerson(k,r)?'Delete user':'Remove','Trash2'):''):'')+'</td></tr>'
  }).join('');
  return (data.length?'<div class="tablewrap"><table class="registry"><thead><tr>'+head+'</tr></thead><tbody>'+rows+'</tbody></table></div>':'<div class="empty">No matching records.</div>')+
  '<div class="pagination"><span>'+num(data.length?start+1:0)+'–'+num(Math.min(start+pageSize,data.length))+' of '+num(data.length)+'</span><div class="bar">'+action('page:-1','','ChevronLeft','iconbtn','aria-label="Previous page" '+(!start?'disabled':''))+'<strong>'+(listView.idx+1)+' / '+n+'</strong>'+action('page:1','','ChevronRight','iconbtn','aria-label="Next page" '+(listView.idx>=n-1?'disabled':''))+'</div></div>'
@@ -3614,9 +3617,8 @@ function recordTable(){
 function updateRows(keep=false){if(!keep)listView.idx=0;$('#listbody').innerHTML=recordTable()}
 function exportList(excel=false){
  const k=listView.tab,fields=directoryColumns(k),rows=filtered(k);
- const mark=canManageSamples()&&rows.some(sampleRow);
- (excel?exportXlsx:csv)(forms[k][0]+'-'+today(),[fields.map(f=>labelOf(k,f)).concat(mark?['Record source']:[]),
-   ...rows.map(r=>fields.map(f=>valueOf(k,r,f)).concat(mark?[sampleRow(r)?'Sample':'School']:[]))])
+ (excel?exportXlsx:csv)(forms[k][0]+'-'+today(),[fields.map(f=>labelOf(k,f)),
+   ...rows.map(r=>fields.map(f=>valueOf(k,r,f)))])
 }
 
 // Portraits are fetched only by the person's explicit choice in a record.
@@ -3807,8 +3809,79 @@ function validateRecord(k,r){
  if(['routes','dorms'].includes(k)&&r.capacity<valueOf(k,r,'occupied'))throw Error('Capacity cannot be below current occupancy.');
  if(k==='library'&&r.status==='On loan'&&(!r.borrower||!r.date||!r.due||r.date>r.due))throw Error('Enter the borrower and valid loan and return dates.')
 }
+// Both the directory and the register use the same server-checked preview.
+// Changing the pupil, user, links or marks invalidates the confirmation.
+async function deleteSchoolUser(reference,page){
+ const owner=user;
+ if(!canSetMemberLogin()||busy||removingSamples)return;
+ const source=$('#dialog'), original=source.firstChild, wasOpen=source.open;
+ const tab=listView.page===route?listView.tab:'';
+ const view=scopeVersion;
+ const plan=await Cloud.reviewPerson(reference);
+ if(owner!==user||route!==page||view!==scopeVersion||busy||removingSamples||
+    source.open!==wasOpen||source.firstChild!==original)return;
+ if(!plan?.review||!plan.id||!plan.name||!plan.counts||!['learner','teacher','parent'].includes(plan.role))
+   throw Error('The account could not be verified. Refresh the register.');
+ const labels={students:'Student records',teachers:'Teacher records',parents:'Parent links',attendance:'Attendance entries',
+   classes:'Classes to unassign',marks:'Subject results',timetable:'Timetable entries',messages:'Messages',
+   invoices:'Fee statements',payments:'Payments',notes:'Report notes'};
+ const impact=Object.entries({...plan.counts,notes:plan.notes}).filter(([,count])=>count>0)
+    .map(([key,count])=>[labels[key]||key,String(count)]);
+ const detail=plan.role==='learner'?'Other children keep their marks and family links.':
+   plan.role==='teacher'?'Classes and pupil results stay in the register. Reassign the teacher’s classes after deletion.':
+   'The linked children, their school records and emergency contacts stay in the register.';
+ const role={learner:'Student',teacher:'Teacher',parent:'Parent'}[plan.role];
+ modal('Delete user?',`<form id="deletePerson" class="stack">
+   <div><h3>${esc(plan.name)}</h3><p class="muted">${role}</p></div>
+   <p>School access ends immediately. These changes cannot be undone in the portal.</p>
+   ${impact.length?facts(impact):''}
+   <p>${esc(detail)}${plan.suspendedParents?' Parent accounts with no remaining children will be suspended ('+num(plan.suspendedParents)+').':''}</p>
+   <label>Type <strong>DELETE</strong> to confirm<input name="confirmation" pattern="DELETE" required autocomplete="off" spellcheck="false"></label>
+   <p class="small" role="alert" hidden></p>
+   <div class="actions"><button type="button" class="btn" data-cancel>Cancel</button>
+   <button type="submit" class="btn danger" disabled>Delete user</button></div>
+ </form>`);
+ const form=$('#deletePerson'), field=form.elements.confirmation, submit=form.querySelector('[type="submit"]');
+ const status=form.querySelector('[role="alert"]'), current=()=>form.isConnected&&owner===user&&source.open;
+ form.querySelector('[data-cancel]').onclick=()=>{
+   if(removingSamples||!current())return;
+   closeModal();
+   if(page==='settings')void memberPanel();
+ };
+ field.oninput=()=>{submit.disabled=field.value!=='DELETE'||busy};
+ form.onsubmit=async e=>{
+   e.preventDefault();e.stopPropagation();
+   if(!current()||!canSetMemberLogin()||field.value!=='DELETE'||busy||removingSamples||enforceIdle())return;
+   removingSamples=busy=true;
+   form.querySelectorAll('button,input').forEach(el=>el.disabled=true);
+   status.hidden=false;status.textContent='Deleting user…';
+   let deleted=false;
+   try{
+     const result=await Cloud.deletePerson({...reference,review:plan.review,confirm:'DELETE'});
+     if(!current())return;
+     if(!result?.removed||result.id!==plan.id)throw Error('Refresh the directory to check the account.');
+     deleted=true;
+     const pkg=await Cloud.load();
+     if(owner!==user||pkg?.user?.id!==owner.id)return;
+     removingSamples=busy=false;
+     closeModal();setContents($('#print'));listView={};chartDay='';seenNotices=[];
+     startCloud(pkg,page,tab?{tab}:{});
+     if(page==='settings')await memberPanel();
+     toast('User deleted. School access ended.');
+   }catch(error){
+     if(current()){
+       status.textContent=deleted?'The user was deleted. Reload to refresh the registers.':error.message;
+       const cancel=form.querySelector('[data-cancel]');
+       cancel.disabled=false;cancel.textContent='Close';
+       if(deleted)cancel.onclick=()=>location.reload();
+     }
+   }finally{removingSamples=busy=false}
+ };
+}
+
 function deleteRecord(k,id){
  const r=byId(k,id);if(!campusCanDelete(k,r))return;
+ if(linkedPerson(k,r))return deleteSchoolUser({kind:k,itemId:id,revision:String(r._rev)},route);
  const ref=Object.keys(refKey).find(f=>refKey[f]===k);
  if(ref&&kinds.some(t=>db[t].some(i=>i[ref]===id))){
   modal('This record has history','<p>Other records link to this entry. Keep it on file and update its status or assignments instead.</p><div class="actions">'+action('edit:'+k+':'+id,'Edit record','Pencil','btn primary')+'</div>');return
@@ -3824,7 +3897,7 @@ function printAdmission(id){
  if(!child||!sees('students')||!sees('admissions'))return toast('Admission record unavailable.');
  const application=db.admissions.find(r=>r.studentId===child.id&&sampleRow(r)===sampleRow(child));
  const lines=arr=>'<table><tbody>'+arr.map(([k,v])=>'<tr><th style="width:36%;text-align:left">'+esc(k)+'</th><td style="white-space:normal;overflow-wrap:anywhere">'+esc(v||'—')+'</td></tr>').join('')+'</tbody></table>';
- const data='<article class="st-card">'+(sampleRow(child)?'<b>SAMPLE RECORD</b>':'')+
+ const data='<article class="st-card">'+
  '<h2>'+esc(child.name)+'</h2><p>Admission number <b>'+esc(child.code)+'</b> · '+esc(fmtDate(child.date))+'</p>'+
  lines([['Class and section',classNameOf(child.classId)+' · '+child.category],['Date of birth',child.dob&&fmtDate(child.dob)],['Gender',child.gender],['Previous school',child.previous],['Parent or guardian',child.guardian],['Relationship',child.relationship],['Telephone',child.phone],['Email',child.email],['Home address',child.address],['Emergency contact',child.emergency],['Application date',application?.date&&fmtDate(application.date)],['Documents checked',child.verified||'Pending']])+
  '<p>I confirm the information above and will tell the school if any contact details change.</p>'+
@@ -3845,7 +3918,7 @@ function viewRecord(k,id,checked=false){
    if(!r.time)vals.push(['Start time','All day']);
    if(!r.audience)vals.push(['Audience','Everyone']);
    if(!r.classId)vals.push(['Class','All classes']);
-   if(isAdmin()&&user.hasSamples)vals.push(['Calendar',eventSample(r)?'Sample accounts':'School accounts'])
+   if(isAdmin()&&user.hasSamples)vals.push(['Calendar',eventSample(r)?'Restricted register':'School accounts'])
  }
  const title=r.name||r.title||forms[k][0];
  let links='';
@@ -3872,13 +3945,13 @@ function viewRecord(k,id,checked=false){
  }
  if(k==='admissions'&&r.status==='Pending'&&can('students')&&canAdmitReviewed(r))links+=action('admit:'+id,'Admit student','UserRoundPlus','btn primary');
  if(k==='notices'){
-   if(isAdmin()&&user.hasSamples)vals.push(['Recipients',sampleRow(r)||r.sampleNotice?'Sample accounts only':'School accounts']);
+   if(isAdmin()&&user.hasSamples)vals.push(['Recipients',sampleRow(r)||r.sampleNotice?'Restricted register only':'School accounts']);
    links+=PhoneAlerts.sendButton(r)
  }
  if(k==='notices'||k==='messages')links+='<a class="btn" href="mailto:?subject='+encodeURIComponent(r.title||'Angeda Stars')+'&body='+encodeURIComponent(r.details)+'">Draft email</a>';
  links+=CampusOps.controls(k,r,vals);
  if(campusCanEdit(k,r))links+=action('edit:'+t,'Edit','Pencil');
- const details=printing=>'<div class="bar">'+(r.name?avatar(r):'')+'<h3>'+esc(title)+'</h3>'+sampleLabel(r)+'</div>'+(printing?'':portraitSlot(k,r))+facts(vals);
+ const details=printing=>'<div class="bar">'+(r.name?avatar(r):'')+'<h3>'+esc(title)+'</h3>'+'</div>'+(printing?'':portraitSlot(k,r))+facts(vals);
  modal(forms[k][0],'<div id="recorddetails">'+details(false)+'</div><div class="actions">'+links+action('printrow','Print','Printer')+'</div>',vals.length>6);
  connectPortrait(k,r);
  $('#dialog [data-act="printrow"]').onclick=()=>printDoc(forms[k][0],details(true))
@@ -3959,9 +4032,9 @@ function settingsPage(){
  const s=config();
  return pageHead('Settings','School profile, access and data management.')+`<div class="grid2"><div class="panel pad stack"><div class="bar">${chip('School')}<h2>School profile</h2></div>${facts([['School',s.name],['Motto',s.motto],['Location',s.location],['Online admissions',s.intake||'Open'],['Academic period',s.term+' · '+s.year],['Email',s.email],['Phone',s.phone]])}${can('settings')?'<div class="bar">'+action('edit:settings:'+s.id,'Edit school profile','Pencil')+'</div>':''}</div>
  <div class="panel pad stack"><div class="bar">${chip('Cloud','green')}<h2>School account</h2></div><p class="explain">Signed in as ${esc(user.email)}. Refresh records to load the latest changes from Supabase. Your session ends after 20 minutes of inactivity.</p>
- <div class="bar">${action('sync','Refresh records','RefreshCw','btn primary')+action('password','Change password','KeyRound')+action('secure','Two-step verification','KeyRound')+DeviceUI.settings()}${isAdmin()?action('members','Manage access','UsersRound')+action('audit','Activity log','History'):''}${canManageSamples()?action('samples','Sample accounts','GraduationCap'):''}</div></div>
+ <div class="bar">${action('sync','Refresh records','RefreshCw','btn primary')+action('password','Change password','KeyRound')+action('secure','Two-step verification','KeyRound')+DeviceUI.settings()}${isAdmin()?action('members','Manage access','UsersRound')+action('audit','Activity log','History'):''}</div></div>
  ${sees('notices')?'<section class="panel pad stack" id="phoneSettings">'+PhoneAlerts.controls()+'</section>':''}
- ${isAdmin()?'<div class="panel pad stack"><div class="bar">'+chip('DatabaseBackup','purple')+'<h2>Data management</h2></div><p class="explain">The JSON export contains confidential school records and excludes samples. Store it on an encrypted school device. The project owner manages database recovery in Supabase.</p><div class="bar">'+action('backup','Export records','Download')+'</div></div>':''}
+ ${isAdmin()?'<div class="panel pad stack"><div class="bar">'+chip('DatabaseBackup','purple')+'<h2>Data management</h2></div><p class="explain">The JSON export includes confidential records from the official school register. Store it on an encrypted school device. The project owner manages database recovery in Supabase.</p><div class="bar">'+action('backup','Export records','Download')+(canManageSamples()?action('toggle-samples',includeSamples?'Show official register only':'Show all users','UsersRound'):'')+'</div></div>':''}
  <div class="panel pad stack"><div class="bar">${chip('MonitorSmartphone','amber')}<h2>Using the app</h2></div><p class="explain">Use the search box or Ctrl K to find a student, class or member of staff. Print a report and choose Save as PDF to keep a copy. Sign out before you leave a shared device.</p><div class="bar">${policyLinks()}</div><div class="bar">${action('install','Install app','Download')}${action('logout','Sign out','LogOut')}</div></div></div>`
 }
 let exportingSchool=false;
@@ -4035,55 +4108,6 @@ function changePassword(){
   <label>Confirm password<input type="password" name="repeat" required minlength="${min}" autocomplete="new-password"></label>
   ${footer('Change password')}</form>`);
  $('#pass').onsubmit=async e=>{e.preventDefault();const f=e.target;if(f.pw.value!==f.repeat.value)return toast('The passwords do not match.');try{await Cloud.password(f.pw.value);closeModal();toast('Password changed.')}catch(err){toast(err.message)}}
-}
-function confirmSampleRemoval(owner,count){
- if(owner!==user||!canManageSamples()||user.role!=='admin'||busy||removingSamples||!count)return;
- modal('Remove sample records?',`<form id="sampleRemoval" class="stack">
-  <p>All sample students, teachers, guardians, classes, events and related records will be permanently removed. This includes any changes you made to them. Real school records stay in place.</p>
-  <p>All ${num(count)} sample logins will lose school access. The identities will remain in Supabase Authentication. You must have signed in within the last 30 minutes.</p>
-  <label>Type <strong>REMOVE SAMPLES</strong> to confirm<input required name="confirm" autocomplete="off" autocapitalize="characters" spellcheck="false" pattern="REMOVE SAMPLES"></label>
-  <p class="explain" role="status" aria-live="polite"></p>
-  <div class="actions">${action('close','Cancel')}<button class="btn danger" type="submit" disabled>Remove permanently</button></div>
- </form>`);
- const form=$('#sampleRemoval'),field=form.elements.namedItem('confirm'),submit=form.querySelector('[type="submit"]');
- const status=form.querySelector('[role="status"]');
- const current=()=>owner===user&&canManageSamples()&&user.role==='admin'&&form.isConnected&&$('#dialog').open;
- field.oninput=()=>{submit.disabled=field.value!=='REMOVE SAMPLES'||removingSamples};
- field.focus();
- form.onsubmit=async e=>{
-  e.preventDefault();
-  if(busy||removingSamples||!current()||field.value!=='REMOVE SAMPLES')return;
-  if(!navigator.onLine){status.textContent='Reconnect to remove samples.';return}
-  const buttons=$('#dialog').querySelectorAll('button');
-  busy=removingSamples=true;
-  form.setAttribute('aria-busy','true');
-  buttons.forEach(el=>el.disabled=true);
-  field.disabled=true;status.textContent='Removing sample records…';
-  let complete=false;
-  try{
-   const result=await Cloud.removeSamples();
-   if(!current())return;
-   complete=true;
-   if(!Number.isSafeInteger(result?.removed)||!Number.isSafeInteger(result?.accounts))throw Error('Refresh to verify removal.');
-   status.textContent='Refreshing school records…';
-   const pkg=await Cloud.load();
-   if(!current())return;
-   if(pkg?.user?.id!==owner.id||pkg.user.hasSamples===true)throw Error('Sign in again to confirm the update.');
-   removingSamples=false;
-   listView={};setContents($('#print'));
-   startCloud(pkg,'settings');
-   toast(num(result.removed)+' sample records removed. School access ended for '+num(result.accounts)+' accounts.');
-  }catch(error){
-   if(complete){if(user===owner)logOut('Sign in again to verify removal.');return}
-   if(!current())return;
-   status.textContent=error.message||'Unable to verify removal. Refresh before trying again.';
-   field.value='';field.disabled=false;buttons.forEach(el=>el.disabled=false);submit.disabled=true;
-   field.focus();
-  }finally{
-   busy=removingSamples=false;
-   form.removeAttribute('aria-busy');
-  }
- };
 }
 // The one-time handoff belongs only to the currently open admin dialog.
 function mayIssuePassword(r){
@@ -4271,7 +4295,7 @@ function editMemberLogin(root,r,sample,back,refresh){
  if(!current())return;
  root.innerHTML=`<h3>Sign-in details</h3>
   <div class="panel pad stack loginIdentity"><strong>${esc(r.name)}</strong><span>${esc(r.email)}</span>
-   <span class="small muted">${sample?'Sample account':'School account'} · ${esc(r.role)}</span></div>
+   <span class="small muted">School account · ${esc(r.role)}</span></div>
   <form class="stack issueLogin" autocomplete="off">
    <p class="explain">Changes apply at the next sign-in. The password, email and two-step verification stay the same.</p>
    ${memberLoginFields(r)}
@@ -4319,116 +4343,8 @@ function editMemberLogin(root,r,sample,back,refresh){
 function resetMemberPassword(root,row,sample,back,refresh){
  if(!mayIssuePassword(row))return;
  const details='<div class="panel pad stack loginIdentity"><strong>'+esc(row.name)+'</strong><span>'+esc(row.email)+'</span>'+memberLoginText(row)+'<span class="small muted">'+
-   (sample?'Sample account':'School account')+' · '+esc(row.role==='learner'?'Student':row.role)+'</span></div>';
+   'School account · '+esc(row.role==='learner'?'Student':row.role)+'</span></div>';
  issuePassword(root,row,false,sample,details,back,refresh);
-}
-async function samplePanel(){
- if(!canManageSamples())return;
- const owner=user;
- modal('Sample accounts','<div id="sampleDirectory" class="stack"><p role="status">Loading accounts…</p></div>',true);
- const root=$('#sampleDirectory');
- const current=()=>root.isConnected&&$('#dialog')?.open&&owner===user&&canManageSamples();
- const groups=[['learner','Students'],['teacher','Teachers'],['parent','Parents']];
- let rows=[],waiting=false,pending=null,query='';
- const retry='<div><button type="button" class="btn" data-sample="refresh">Refresh accounts</button></div>';
- function directory(){
-   const card=r=>{
-     const label=r.enabled?'Disable':'Enable';
-     const children=r.role==='parent'?'<span>Linked students · '+esc(r.children.join(', ')||'None')+'</span>':'';
-     const classes=r.classes.length?'<span>'+esc(r.classes.join(', '))+'</span>':'';
-     return `<article class="sampleRow">
-       <div><strong>${esc(r.name)}</strong><span class="muted">${esc(r.email)}</span>${memberLoginText(r)}</div>
-       <div>${children}${classes}</div>
-       <div class="sampleTools" style="max-width:252px">${r.enabled?badge('Enabled'):badge('Disabled','amber')}
-         ${canEditMemberLogin(r)?'<button class="btn small" type="button" data-sample="signin" data-pos="'+rows.indexOf(r)+'">Sign-in details</button>':''}
-         ${mayIssuePassword(r)?'<button class="btn small" type="button" data-sample="reset" data-pos="'+rows.indexOf(r)+'">Reset password</button>':''}
-         <button class="btn small" type="button" data-sample="review" data-pos="${rows.indexOf(r)}" aria-label="${label} access for ${esc(r.name)}">${label}</button>
-       </div></article>`;
-   };
-   root.innerHTML=`<div class="bar between"><span class="small muted">${rows.filter(r=>r.enabled).length} of ${rows.length} enabled</span>
-      <button type="button" class="btn small" data-sample="refresh">Refresh</button></div>
-      <p class="explain">These logins only open fictional records. School registers and counts include samples until you choose Hide samples. School finances always exclude them.</p>
-      <input type="search" id="sampleSearch" aria-label="Find sample account" placeholder="Search by name, email${canSetMemberLogin()?', ID, phone':''} or role" value="${esc(query)}">
-      <div id="sampleList"></div>`+
-     (user.role==='admin'&&rows.length?'<section class="sampleCleanup"><h3>Finished testing?</h3><p>Remove the fictional records and end their school access.</p><button type="button" class="btn danger" data-sample="remove">Remove samples</button></section>':'');
-   function draw(){
-     pending=null;
-     root.querySelector('#sampleList').innerHTML=groups.map(([key,title])=>{
-       const group=rows.filter(r=>r.role===key&&memberMatches(r,title,query)).sort((a,b)=>a.name.localeCompare(b.name));
-       return group.length?`<section><h3>${title} · ${group.length}</h3>${group.map(card).join('')}</section>`:'';
-     }).join('')||'<p class="empty">'+(rows.length?'No accounts match your search.':'No sample accounts available.')+'</p>';
-   }
-   root.querySelector('#sampleSearch').oninput=e=>{if(!waiting&&current()){query=e.target.value;draw()}};
-   draw();
- }
- async function requestList(change){
-   if(waiting||!current())return;
-   waiting=true;pending=null;
-   root.setAttribute('aria-busy','true');
-   root.querySelectorAll('button').forEach(b=>b.disabled=true);
-   try{
-     const result=change?await Cloud.sampleAccess(change):await Cloud.samples();
-     if(!current())return;
-     if(!Array.isArray(result)||result.some(r=>!r?.id||typeof r.name!=='string'||typeof r.email!=='string'||
-       typeof r.enabled!=='boolean'||!r.revision||!Array.isArray(r.classes)||!Array.isArray(r.children)||
-       !groups.some(([key])=>key===r.role)))throw Error('The account list was incomplete. Refresh and try again.');
-     if(change&&!result.some(r=>r.id===change.id&&r.enabled===change.enabled))throw Error('Could not confirm the change. Refresh to check the account.');
-     rows=result;
-     directory();
-     if(change){
-       const i=rows.findIndex(r=>r.id===change.id);
-       root.querySelector('[data-pos="'+i+'"]')?.focus({preventScroll:true});
-       toast(change.enabled?'Sample access enabled.':'Sample access disabled.');
-     }
-   }catch(error){
-     if(!current())return;
-     root.innerHTML='<p role="alert">'+esc(error.message)+'</p>'+retry;
-     $('#dialog').scrollTop=0;
-   }finally{
-     waiting=false;
-     root.removeAttribute('aria-busy');
-   }
- }
- root.onclick=e=>{
-   const button=e.target.closest('[data-sample]');
-   if(!button||waiting||!current()||!root.contains(button))return;
-   switch(button.dataset.sample){
-     case 'refresh':return requestList();
-     case 'signin':{
-       pending=null;
-       return editMemberLogin(root,rows[Number(button.dataset.pos)],true,directory,()=>{query='';return requestList()});
-     }
-     case 'reset':{
-       const row=rows[Number(button.dataset.pos)];
-       if(mayIssuePassword(row)){pending=null;resetMemberPassword(root,row,true,directory,()=>requestList());$('#dialog').scrollTop=0}
-       return;
-     }
-     case 'remove':return confirmSampleRemoval(owner,rows.length);
-     case 'review':{
-       const row=rows[Number(button.dataset.pos)];
-       if(!row)return;
-       const verb=row.enabled?'Disable':'Enable';
-       pending={id:row.id,revision:row.revision,enabled:!row.enabled};
-       root.querySelector('.sampleReview')?.remove();
-       const prompt=document.createElement('div');
-       prompt.className='sampleReview';
-       prompt.innerHTML=`<p>${verb} access for <strong>${esc(row.name)}</strong> (${esc(row.email)})? This only changes access to the fictional records.</p>
-        <div class="bar"><button type="button" data-sample="cancel" class="btn small">Cancel</button>
-        <button type="button" data-sample="apply" class="btn small ${row.enabled?'danger':'primary'}">${verb} access</button></div>`;
-       button.closest('.sampleRow').append(prompt);
-       prompt.querySelector('button').focus();
-       break;
-     }
-     case 'cancel':{
-       pending=null;
-       button.closest('.sampleRow').querySelector('[data-pos]').focus();
-       button.closest('.sampleReview').remove();
-       break;
-     }
-     case 'apply':if(pending)return requestList(pending);
-   }
- };
- await requestList();
 }
 // School account access is independent of the staff directory. Supabase Auth
 // handles identity creation. The RPC verifies every request again on the server.
@@ -4459,16 +4375,40 @@ async function memberPanel() {
     root.innerHTML=html;
     $('#dialog').scrollTop=0;
   }
-  async function send(action, body={}) {
+  // Use the same directory and search while keeping each account on its own
+  // permission and revision path. Never grant cross-register assignments.
+  function combinedDirectory(standard,linked) {
+    if(!Array.isArray(standard)||!Array.isArray(linked)||
+       linked.some(r=>!r?.id||!r.revision||typeof r.name!=='string'||typeof r.email!=='string'||
+        typeof r.enabled!=='boolean'||!Array.isArray(r.classes)||!Array.isArray(r.children)||
+        !['teacher','learner','parent'].includes(r.role)))
+      throw Error('Refresh to load the complete list of accounts.');
+    const result=[...standard.map(r=>({...r,linked:false})),...linked.map(r=>({...r,linked:true}))];
+    if(new Set(result.map(r=>r.id)).size!==result.length)throw Error('An account appears twice. Refresh to check its access.');
+    return result.sort(byName);
+  }
+  const unlinkedParent=r=>r.linked&&r.role==='parent'&&!r.children.length;
+  async function send(action, body={}, linked=false) {
     if (waiting || !current()) return;
     waiting=true;
     root.setAttribute('aria-busy','true');
     root.querySelectorAll('button').forEach(b=>b.disabled=true);
     try {
-      const rows=await Cloud.members(action,body);
+      let standard,assigned;
+      if(action==='list'){
+        [standard,assigned]=await Promise.all([Cloud.members('list'),canManageSamples()?Cloud.samples():[]]);
+      }else if(linked){
+        if(!canManageSamples()||!['restore','suspend'].includes(action))throw Error('Refresh the account list.');
+        standard=members.filter(r=>!r.linked);
+        assigned=await Cloud.sampleAccess(body);
+        if(!Array.isArray(assigned)||!assigned.some(r=>r.id===body.id&&r.enabled===body.enabled))
+          throw Error('Refresh to check whether the account changed.');
+      }else{
+        standard=await Cloud.members(action,body);
+        assigned=members.filter(r=>r.linked);
+      }
       if(!current())return;
-      if(!Array.isArray(rows))throw Error('The server returned an incomplete account list. Refresh and try again.');
-      members=rows;
+      members=combinedDirectory(standard,assigned);
       if(action!=='list')query='';
       list();
       if(messages[action])toast(messages[action]);
@@ -4500,19 +4440,27 @@ async function memberPanel() {
   }
   function drawRows() {
     const rows=members.map((r,i)=>{
-      if(!memberMatches(r,roles[r.role],query))return '';
+      if(!memberMatches(r,[roles[r.role],r.role==='learner'?'Student':'',...(r.linked?[...r.classes,...r.children]:[])].join(' '),query))return '';
       const status=r.blocked?badge('Auth blocked','red'):r.enabled?badge('Active'):badge('Suspended','amber');
-      const verification=r.enrolled?'Authenticator verified':r.requireMfa?'Authenticator required':'Password sign-in';
+      const verification=r.linked?[...r.classes,
+        ...(r.role==='parent'?['Linked students · '+(r.children.join(', ')||'None')]:[])].join(' · '):
+        r.enrolled?'Authenticator verified':r.requireMfa?'Authenticator required':'Password sign-in';
+      let controls='';
+      if(r.id!==self.id){
+        if(!r.linked)controls=button('edit','Manage','small',i);
+        else if(r.enabled||!unlinkedParent(r))controls=button('access',r.enabled?'Suspend access':'Restore access','small',i);
+        if(r.linked&&canSetMemberLogin())controls+=button('delete','Delete user','small danger',i);
+      }
       return '<div class="bar between" style="padding:14px 0;border-bottom:1px solid var(--line)"><div style="min-width:0;overflow-wrap:anywhere;flex:1 1 200px">'+
         '<strong>'+esc(r.name)+'</strong> '+(r.id===self.id?badge('You','blue'):'')+'<p class="muted small">'+esc(r.email)+'</p>'+memberLoginText(r)+'</div>'+
-        '<div style="flex:1 1 165px"><strong>'+esc(roles[r.role]||r.role)+'</strong><p class="muted small">'+verification+'</p>'+status+'</div>'+
-        '<div class="bar" style="flex:1 1 255px;gap:8px">'+(r.id===self.id?'':button('edit','Manage','small',i))+
+        '<div style="flex:1 1 165px"><strong>'+esc(roles[r.role]||r.role)+'</strong><p class="muted small">'+esc(verification)+'</p>'+status+'</div>'+
+        '<div class="bar" style="flex:1 1 255px;gap:8px">'+controls+
         (canEditMemberLogin(r)?button('signin','Sign-in details','small',i):'')+(mayIssuePassword(r)?button('reset','Reset password','small',i):'')+'</div></div>';
     }).join('');
     find('#memberList').innerHTML=rows||'<div class="empty">No accounts match your search.</div>';
   }
   function edit(record, values=record, creating=false) {
-    if(creating&&self.role!=='admin')return;
+    if(record?.linked||(creating&&self.role!=='admin'))return;
     draft=record;
     const v=values||{role:'',name:'',email:'',classIds:[],subjects:[],studentIds:[],requireMfa:false};
     const options=Object.entries(roles).filter(([key])=>!creating||!privileged(key)).map(([key,label])=>'<option value="'+key+'"'+(v.role===key?' selected':'')+'>'+esc(label)+'</option>').join('');
@@ -4594,6 +4542,17 @@ async function memberPanel() {
     };
   }
   function review(action,body) {
+    if(draft?.linked){
+      const r=draft;
+      if(!canManageSamples()||r.id===self.id||!['restore','suspend'].includes(action)||
+         (action==='restore'&&unlinkedParent(r)))return;
+      pending={action,linked:true,body:{id:r.id,revision:r.revision,enabled:action==='restore'}};
+      display('<h3>'+esc(names[action])+'</h3><p>'+esc(r.name)+' · '+esc(roles[r.role])+'</p><p class="small">'+esc(r.email)+'</p>'+
+        '<p>'+(r.enabled?'This user will lose school access. Their assignments will stay in place.':'This user will regain access under their existing role and assignments.')+'</p>'+
+        '<p role="alert" data-member-error style="color:var(--red)"></p><div class="actions">'+button('list','Cancel')+
+        button('confirm',names[action],r.enabled?'danger':'primary')+'</div>');
+      return;
+    }
     pending={action,body};
     const v=body.role?body:draft;
     const details=[
@@ -4635,24 +4594,41 @@ async function memberPanel() {
       button('confirm',names[action],['suspend','revoke'].includes(action)?'danger':'primary')+'</div>');
   }
   root.oninput=e=>{if(e.target.id==='memberSearch'){query=e.target.value;drawRows();}};
-  root.onclick=e=>{
+  root.onclick=async e=>{
     const b=e.target.closest('[data-member]');
-    if(!b||waiting||!current())return;
+    if(!b||waiting||!current()||!root.contains(b))return;
     const key=b.dataset.member;
     if(key==='refresh')return send('list');
     if(key==='list')return list();
     if(key==='new')return edit(null);
     if(key==='create'&&self.role==='admin')return edit(null,null,true);
-    if(key==='signin')return editMemberLogin(root,members[Number(b.dataset.pos)],false,list,()=>{query='';return send('list')});
-    if(key==='reset')return resetMemberPassword(root,members[Number(b.dataset.pos)],false,list,()=>send('list'));
-    if(key==='edit')return edit(members[Number(b.dataset.pos)]);
+    if(['signin','reset','edit','access','delete'].includes(key)){
+      const r=members[Number(b.dataset.pos)];
+      if(!r||(r.linked&&!canManageSamples()))return;
+      if(key==='signin')return editMemberLogin(root,r,r.linked,list,()=>{query='';return send('list')});
+      if(key==='reset')return resetMemberPassword(root,r,r.linked,list,()=>send('list'));
+      if(r.id===self.id)return;
+      if(key==='edit'&&!r.linked)return edit(r);
+      if(!r.linked)return;
+      if(key==='access'){
+        draft=r;
+        return review(r.enabled?'suspend':'restore');
+      }
+      if(key==='delete'&&canSetMemberLogin()){
+        waiting=true;
+        try{await deleteSchoolUser({id:r.id,revision:String(r.revision)},'settings')}
+        catch(error){if(user===self)toast(error.message||'Refresh the account list and try again.')}
+        finally{waiting=false}
+      }
+      return;
+    }
     if(key==='back'&&pending)return edit(draft,pending.body.role?pending.body:draft);
     if(key==='confirm'&&pending){
       if(pending.action==='grant'&&(pending.body.loginId||pending.body.loginPhone)&&!find('[name=ownership]')?.checked){
         find('[data-member-error]').textContent='Verify the sign-in details before granting access.';
         return find('[name=ownership]')?.focus();
       }
-      return send(pending.action,pending.body);
+      return send(pending.action,pending.body,pending.linked);
     }
     if(draft&&['suspend','restore','revoke'].includes(key))review(key,reference(draft));
   };
