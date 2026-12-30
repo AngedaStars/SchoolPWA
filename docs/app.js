@@ -601,18 +601,93 @@ const Cloud = (() => {
     clear(c);
     if (token) await request(c, '/auth/v1/logout?scope=local', null, token).catch(() => {});
   }
+  // WebAuthn ceremonies never submit device unlock details to the portal.
+  const binary=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),ch=>ch.charCodeAt(0));
+  const encoded=buffer=>btoa(String.fromCharCode(...new Uint8Array(buffer))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+  function credentialData(key){
+    if(!key||key.type!=='public-key')throw Error('No passkey was selected.');
+    const response={clientDataJSON:encoded(key.response.clientDataJSON)};
+    const r=key.response;
+    if(r.attestationObject){
+      response.attestationObject=encoded(r.attestationObject);
+      if(r.getTransports)response.transports=r.getTransports();
+    }else{
+      response.authenticatorData=encoded(r.authenticatorData);
+      response.signature=encoded(r.signature);
+      if(r.userHandle)response.userHandle=encoded(r.userHandle);
+    }
+    return {id:key.id,rawId:encoded(key.rawId),type:key.type,response,
+      clientExtensionResults:key.getClientExtensionResults(),authenticatorAttachment:key.authenticatorAttachment||undefined};
+  }
+  async function useDevice(c,action,details={}){
+    const live=()=>{if(action!=='login'&&active!==c)throw Error('Your session ended. Sign in again.');};
+    const send=payload=>{live();return request(c,'/functions/v1/angeda-passkeys',{action,...payload},c.session?.access_token);};
+    if(action==='list'||action==='remove')return send({id:details.id});
+    if(!window.isSecureContext||!window.PublicKeyCredential||!navigator.credentials)
+      throw Error('Open the school portal over HTTPS in a browser that supports passkeys.');
+    const {options:params,ticket}=await send({stage:'begin',code:details.code});
+    live();
+    if(!params?.challenge||!ticket)throw Error('Please request a new passkey check.');
+    const creating=action==='register';
+    const publicKey={...params,challenge:binary(params.challenge)};
+    if(creating)publicKey.user={...params.user,id:binary(params.user.id)};
+    for(const key of ['excludeCredentials','allowCredentials']){
+      if(params[key])publicKey[key]=params[key].map(k=>({...k,id:binary(k.id)}));
+    }
+    try{
+      const key=creating?await navigator.credentials.create({publicKey}):await navigator.credentials.get({publicKey});
+      return await send({stage:'finish',ticket,credential:credentialData(key),label:details.label});
+    }catch(e){
+      if(e.name==='NotAllowedError'||e.name==='AbortError')throw Error('Passkey verification was cancelled or timed out. Try again or use your password.');
+      if(e.name==='InvalidStateError')throw Error('This device may already have a passkey for your account.');
+      if(e.name==='SecurityError')throw Error('Open the school portal directly in your browser to use a passkey.');
+      throw e;
+    }
+  }
+  async function schoolReports(data){
+    const state=await run('school-progress',[data]);
+    if(!Array.isArray(state?.items))throw Error('The school report could not be read. Please try again.');
+    return state;
+  }
+  async function reportNotes(ctx){
+    const data=await schoolReports(ctx), notes=new Map();
+    for(const item of data.items){
+      if(!['classComment','headComment'].includes(item.field))continue;
+      const record=notes.get(item.studentId)||{studentId:item.studentId,revision:{}};
+      record[item.field]=item.text;
+      record.revision[item.field]=item.revision;
+      notes.set(item.studentId,record);
+    }
+    return {canClass:data.canClassComment,canHead:data.canHeadComment,notes:[...notes.values()]};
+  }
+  async function saveReportNote(data){
+    const {classId,year,term,mode,studentId,revision}=data;
+    const changes=['classComment','headComment'].filter(k=>typeof data[k]==='string').map(field=>({
+      studentId,field,subject:'',text:data[field],revision:revision?.[field]??0
+    }));
+    return schoolReports({classId,year,term,mode,changes});
+  }
+
   return Object.freeze({
+    reportNotes,saveReportNote,schoolReports,
+    async device(action,options){
+      const c=await session();
+      const result=await useDevice(c,action,options);
+      if(active!==c)throw Error('This session ended. Sign in again.');
+      return result;
+    },
     async checkConnection(url,key){
       const info=await request(client(url,key),'/auth/v1/settings',null,null,'GET');
       if(!info||typeof info!=='object'||typeof info.external?.email!=='boolean')return 'The service responded, but email settings could not be confirmed.';
       if(!info.external.email)return 'Supabase is reachable. Password sign-in is disabled. Contact the project owner.';
-      return 'Connected to Supabase. Password sign-in is enabled.';
+      const health=await request(client(url,key),'/functions/v1/angeda-passkeys',{action:'status'}).catch(()=>null);
+      return 'Connected to Supabase. Password sign-in is enabled. '+(health?.ready===true?'The passkey service is ready.':'Passkey service unavailable. You can still use your password.');
     },
-    async connect(url, key, login, password) {
+    async connect(url, key, login, password, passkey=false) {
       const c = client(url, key);
       const identifier = String(login || '').trim();
-      if (!identifier || !password) throw new Error('Enter your sign-in details and password.');
-      const auth = await request(c, '/functions/v1/angeda-signin', {identifier,password});
+      if (!passkey&&(!identifier || !password)) throw new Error('Enter your sign-in details and password.');
+      const auth = passkey?await useDevice(c,'login'):await request(c, '/functions/v1/angeda-signin', {identifier,password});
       remember(c, auth);
       try {
         let workspace;
@@ -769,8 +844,8 @@ const study = (() => {
   const periodLabel = (p=current()) => p.term+' · '+p.year;
   const availableClasses = ()=>db.classes.filter(c=>user.role!=='teacher'||user.classIds?.includes(c.id));
   const subjectsFor = c=>[...new Set((c?.subjects||'').split(',').map(t=>t.trim()).filter(Boolean))];
-  const allowedSubject = subject=>user.role!=='teacher'||(subject!=='*'&&user.classIds?.includes(s.classId)&&
-    user.subjects?.some(a=>a==='@'+s.classId+'/'+subject||
+  const allowedSubject = (subject,classId=s.classId)=>user.role!=='teacher'||(subject!=='*'&&user.classIds?.includes(classId)&&
+    user.subjects?.some(a=>a==='@'+classId+'/'+subject||
       (user.classIds.length===1&&!a.startsWith('@')&&a.trim().toLowerCase()===subject.toLowerCase())));
   const className = id=>byId('classes',id)?.name||'—';
   const teacherName = id=>byId('teachers',id)?.name||'—';
@@ -788,11 +863,11 @@ const study = (() => {
     output=null;
     const classes=availableClasses();
     const student=byId('students',params?.studentId);
-    if (student) {s.studentId=student.id; s.academic='reports'; s.classId=student.classId;}
+    if (student) {s.studentId=student.id; s.academic='reports'; s.classId=student.classId; s.term=periodId(current()); s.allStreams='';}
     if (params?.classId) s.classId=params.classId;
     if (params?.date && route==='attendance') s.date=params.date;
     if (!classes.some(c=>c.id===s.classId)) s.classId=classes[0]?.id||'';
-    s.subjects=subjectsFor(byId('classes',s.classId)).filter(allowedSubject);
+    s.subjects=subjectsFor(byId('classes',s.classId)).filter(name=>allowedSubject(name));
     if (!s.subjects.includes(s.subject)) s.subject=s.subjects[0]||'';
     const body = route==='attendance'?attendancePage():route==='academics'?academicsPage():timetablePage();
     return '<div class="st-page">'+body+'</div>';
@@ -841,7 +916,8 @@ const study = (() => {
       `<input aria-label="Reason for ${esc(x.name)}" class="st-reason" name="reason${i}" value="${esc(r?.reason||'')}" maxlength="140" ${status==='Excused'?'required':''} placeholder="${status==='Excused'?'Required':'Optional'}">`]);
     });
     const saveBtn=writable?submit('Save attendance'):'';
-    const buttons=writable?(people.length>records.length?action('mark','Mark remaining present','CheckCheck'):'')+saveBtn:'';
+    const open=DeviceUI.available(s.roll,s.classId,s.date)?action('open-checkin','Open check-in','CalendarCheck'):'';
+    const buttons=writable?open+(people.length>records.length?action('mark','Mark remaining present','CheckCheck'):'')+saveBtn:'';
     return `<form data-study-form="daily" class="stack"><div id="st-counts">${attendanceTiles(records,people.length)}</div>
      ${section(title,table(['Name','Status','Reason or note'],lines)+(writable?'<div class="pad bar between"><span class="muted small">Late arrivals count towards attendance. Excused absences need a reason.</span>'+saveBtn+'</div>':''),buttons)}</form>`;
   }
@@ -909,29 +985,402 @@ const study = (() => {
   }
   // Marks are percentages. Rounding occurs once, after weighting.
   const periodId = p=>p.year+'-'+p.term;
-  function academicPeriods(){
-    const more=user.role==='teacher'&&s.academic==='reports'&&s.reportOwner===s.studentId&&s.reportClass===s.classId?s.reportPeriods||[]:[];
-    const all = [current(), ...more, ...db.marks.map(({year,term})=>({year,term}))];
-    return [...new Map(all.map(p=>[periodId(p),p])).values()].sort((a,b)=>periodId(b).localeCompare(periodId(a)));
+  // Keep the original mark inputs and names when a teacher changes the visible set,
+  // learner or row order. A blank field and an actual zero have different meanings.
+  function examFilters(){
+    if(s.academic==='marks'){
+      const parts=assessments().map((t,i)=>[String(i+1),'CA · '+t]);
+      const cols=[['','All sets'],...(parts.length?parts:[['1','Continuous assessment']]),[String(parts.length+2),'Exam']];
+      return field('Exam set','<select data-exam-column>'+options(cols,'')+'</select>')+
+        field('Find learner','<input type="search" data-exam-query autocomplete="off" placeholder="Name or student ID">')+
+        field('Order by','<select data-exam-order>'+options([['name','Name A–Z'],['code','Student ID'],['pending','Incomplete first']],'name')+'</select>');
+    }
+    const sets=examSets();
+    if(!sets.some(([key])=>s.examSet===key))s.examSet='final';
+    let html=filter('examSet','Exam set',sets);
+    if(['missing','subject'].includes(s.academic)){
+      const subjects=examSubjects(), single=s.academic==='subject', key=single?'examSubject':'gapSubject';
+      if(!subjects.includes(s[key]))s[key]=single?subjects[0]||'':'';
+      html+=filter(key,'Subject',single?subjects:[['','All subjects'],...subjects]);
+    }
+    return html;
   }
-  const period = ()=>academicPeriods().find(p=>periodId(p)===s.term)||current();
-  function academicsPage() {
-    const periods=academicPeriods();
-    if(!periods.some(p=>periodId(p)===s.term)) s.term=periodId(current());
-    const menu=[['marks','Marks'],['reports','Report cards'],['performance','Performance'],['plans','Teaching & learning'],['syllabus','Syllabus']];
-    const filters = toolbar(classFilter() + (['marks','syllabus'].includes(s.academic)?subjectFilter():'') +
-      (['reports','performance'].includes(s.academic)?filter('term','Term',periods.map(p=>[periodId(p),periodLabel(p)])):'')+
-      (s.academic==='plans'?filter('kind','Record type',[['','All types'],...planTypes]):''));
+  function examAdjustEntry(reset=false){
+    const form=$('[data-study-form="marks"]'), picker=$('[data-exam-column]'), search=$('[data-exam-query]'), order=$('[data-exam-order]');
+    if(!form||!picker||!search||!order)return;
+    if(reset){picker.value='';search.value='';order.value='name';}
+    const table=form.querySelector('table'), body=table.tBodies[0], rows=Array.from(body.rows);
+    const query=search.value.trim().toLowerCase(), column=Number(picker.value), last=assessments().length+2;
+    // Full sheet retains the CA mean, weighted total, grade and teacher's comment.
+    for(const tr of table.rows)for(let i=1;i<=last;i++)tr.cells[i].hidden=!!column&&i!==column;
+    const read=(tr,selector)=>tr.cells[0].querySelector(selector)?.textContent||'';
+    const keys=rows.map(tr=>{
+      const name=read(tr,'strong'), code=read(tr,'.small');
+      tr.hidden=!(name+' '+code).toLowerCase().includes(query);
+      const target=column&&tr.cells[column].querySelector('input');
+      const pending=target?target.value==='':tr.querySelector('.st-score').textContent==='—';
+      return {tr,name,code,pending};
+    });
+    keys.sort((a,b)=>(order.value==='pending'?Number(b.pending)-Number(a.pending):order.value==='code'?a.code.localeCompare(b.code,'en',{numeric:true}):0)||a.name.localeCompare(b.name));
+    keys.forEach(({tr},i)=>{if(tr!==body.rows[i])body.insertBefore(tr,body.rows[i]);});
+    const shown=rows.filter(tr=>!tr.hidden).length;
+    form.querySelector('[data-exam-count]').textContent=(shown?shown+' of '+rows.length+' learners shown.':'No matching learners.')+' Save applies to all edited rows and sets. Exports use saved marks.';
+  }
+  document.addEventListener('input',e=>{if(e.target.matches('[data-exam-query]'))examAdjustEntry();});
+  document.addEventListener('change',e=>{if(e.target.matches('[data-exam-column],[data-exam-order]'))examAdjustEntry();});
+  document.addEventListener('invalid',e=>{
+    if(e.target.closest('[data-study-form="marks"]')&&e.target.closest('[hidden]'))examAdjustEntry(true);
+  },true);
+
+  const examSets=()=>[['final','End of term · weighted'],['mid','Midterm report'],['ca','Continuous assessment'],...assessments(ruleSet(period())).map((t,i)=>['part'+i,'CA · '+t]),['exam','Exam']];
+  function examGrade(mark,rules,per,cls){
+    if(s.examSet==='final')return result(mark,rules);
+    if(s.examSet==='mid'){
+      const score=mark?consideredScore(mark,per,cls,'mid'):null;
+      return Number.isFinite(score)?result({ca:score,exam:score},rules):null;
+    }
+    const score=s.examSet.startsWith('part')?mark?.caParts?.[Number(s.examSet.slice(4))]:mark?.[s.examSet];
+    if(!Number.isFinite(score))return null;
+    const idx=rules.thresholds.findIndex(n=>score>=n);
+    return {score,grade:gradeNames[idx],points:idx+1};
+  }
+  function examMissing(m,rules,per,cls){
+    if(s.examSet==='exam')return 'Exam';
+    if(s.examSet==='mid'){
+      const sets=consideredSets(per,cls,'mid');
+      return sets.filter(t=>!m||!Number.isFinite(t.read(m))).map(t=>t.label).join(', ')||'Check considered sets';
+    }
+    const types=assessments(rules);
+    if(s.examSet.startsWith('part'))return types[Number(s.examSet.slice(4))];
+    const labels=[];
+    if((s.examSet==='ca'||rules.weight>0)&&m?.ca==null){
+      if(!types.length)labels.push('CA');
+      else labels.push(...types.filter((_,i)=>m?.caParts?.[i]==null));
+    }
+    if(s.examSet==='final'&&rules.weight!==100&&m?.exam==null)labels.push('Exam');
+    return labels.join(', ')||'Check mark';
+  }
+  function examClassSubjects(cls,per){
+    const names=subjectsFor(cls);
+    if(!sameTerm(per))for(const m of db.marks)if(m.classId===cls.id&&sameTerm(m,per)&&!names.includes(m.subject))names.push(m.subject);
+    return names.filter(name=>allowedSubject(name,cls.id));
+  }
+  function examSubjects(){
+    return [...new Set(streamClasses().flatMap(c=>examClassSubjects(c,period())))];
+  }
+  // Only include active pupils in the current register. Older classes use saved marks
+  // for that period, so pupils who moved class aren't assigned to their new stream.
+  function examCohort(){
+    const per=period(), rules=ruleSet(per), classes=streamClasses(), people=new Map(db.students.map(p=>[p.id,p]));
+    const visible=examSubjects(), list=[];
+    for(const cls of classes){
+      const subjects=examClassSubjects(cls,per);
+      if(!subjects.length)continue;
+      const restricted=subjectsFor(cls).some(name=>!subjects.includes(name));
+      const entries=new Map();
+      for(const m of db.marks){
+        if(m.classId!==cls.id||!sameTerm(m,per)||!subjects.includes(m.subject))continue;
+        if(!entries.has(m.studentId))entries.set(m.studentId,new Map());
+        entries.get(m.studentId).set(m.subject,m);
+      }
+      const roster=sameTerm(per)?db.students.filter(p=>p.classId===cls.id&&p.status==='Active'):
+        Array.from(entries.keys(),id=>people.get(id)).filter(Boolean);
+      for(const pupil of roster.sort((a,b)=>a.name.localeCompare(b.name))){
+        const a=subjects.map(name=>{
+          const m=entries.get(pupil.id)?.get(name), grade=examGrade(m,rules,per,cls);
+          return {name,m,grade,missing:grade?'':examMissing(m,rules,per,cls)};
+        });
+        const good=a.filter(r=>r.grade), sum=round(total(good.map(r=>r.grade.score)));
+        const complete=good.length===subjects.length, aggregate=complete&&!restricted?total(good.map(r=>r.grade.points)):null;
+        const division=restricted?'Limited access':!complete?'Pending':divisionFor(aggregate,subjects.length,per);
+        list.push({pupil,cls,items:new Map(a.map(r=>[r.name,r])),complete,aggregate,division,sum:good.length?sum:null,
+          average:mean(good.map(r=>r.grade.score)),attempted:good.length,restricted});
+      }
+    }
+    const name=classes.length===1?className(classes[0].id):classes.map(c=>className(c.id)).join(', ');
+    const set=examSets().find(([key])=>key===s.examSet)?.[1]||'';
+    const scope=[name,periodLabel(per),set].join(' · ');
+    const note=[sameTerm(per)?'Active learners.':'Only learners with saved marks in this period are shown. Subject lists include current class subjects.',
+      user.role==='teacher'?'Figures cover your assigned subjects only.':''].filter(Boolean).join(' ');
+    return {list,rules,visible,scope,note,classes};
+  }
+  const examPercent=n=>n==null?'—':n+'%';
+  const examInfo=text=>'<p class="st-help small muted">'+esc(text)+'</p>';
+  function examOutput(title,c,blocks,extra=''){
+    const sections=blocks.filter(b=>b&&b[1]?.length>1);
+    if(!sections.length)return;
+    const rows=sections.flatMap(([label,data],i)=>i?[[],[label],...data]:data);
+    outputData(title+' · '+c.scope,rows,c.note);
+    output.printBody='<div class="examPrint"><p>'+esc(c.note)+' '+esc(extra)+'</p>'+
+      sections.map(([label,data])=>'<h2>'+esc(label)+'</h2>'+plainTable(data)).join('')+'</div>';
+  }
+  function examMatrix(c){
+    const headers=['Learner','Student ID','Class',...c.visible,'Entered','Total','Mean %','Aggregate','Division'];
+    const data=[headers,...c.list.map(r=>[r.pupil.name,r.pupil.code,r.cls.name,
+      ...c.visible.map(subject=>{
+        const entry=r.items.get(subject);
+        return !entry?'N/A':entry.grade?entry.grade.score+' · '+entry.grade.grade:'—';
+      }),r.attempted+' / '+r.items.size,r.sum,r.average,r.aggregate,r.division])];
+    const details='Total and mean use entered marks. A dash means a mark is missing. N/A means the subject does not apply. Aggregates require all subjects.';
+    examOutput('Class marksheet',c,[['Marks and grades',data]],details);
+    const ready=c.list.filter(r=>r.complete).length;
+    return countTiles([['Learners',c.list.length],['Complete',ready,'green'],['Incomplete',c.list.length-ready,'red'],['Subjects',c.visible.length]])+
+      section('Class marksheet · '+c.scope,examInfo(c.note+' '+details)+plainTable(data));
+  }
+  function examGaps(c){
+    const data=[['Learner','Student ID','Class','Subject','Missing marks']];
+    let expected=0,affected=0;
+    for(const r of c.list){
+      let missing=false;
+      for(const entry of r.items.values()){
+        if(s.gapSubject&&entry.name!==s.gapSubject)continue;
+        expected++;
+        if(!entry.grade){
+          data.push([r.pupil.name,r.pupil.code,r.cls.name,entry.name,entry.missing]);
+          missing=true;
+        }
+      }
+      if(missing)affected++;
+    }
+    const n=data.length-1;
+    examOutput('Missing marks',c,[['Missing marks',data]]);
+    return countTiles([['Expected marks',expected],['Entered',expected-n,'green'],['Missing',n,'red'],['Affected learners',affected]])+
+      section('Missing marks · '+c.scope,examInfo(c.note+' A zero is a recorded mark. Blank scores still need attention.')+
+        (n?plainTable(data):empty(expected?'All expected marks have been entered.':'No matching learners in this subject.')));
+  }
+  function examStats(records){
+    const graded=records.filter(r=>r.grade), scores=graded.map(r=>r.grade.score);
+    const counts=gradeNames.map(g=>graded.filter(r=>r.grade.grade===g).length);
+    return {counts,scores,total:round(total(scores)),low:scores.length?Math.min(...scores):null,high:scores.length?Math.max(...scores):null,
+      avg:mean(scores),missing:records.length-scores.length};
+  }
+  function examBars(items){
+    return '<div class="examBars">'+items.map(([label,value])=>'<div><span>'+esc(label)+'</span><div aria-hidden="true"><i style="width:'+
+      (value??0)+'%"></i></div><b>'+esc(examPercent(value))+'</b></div>').join('')+'</div>';
+  }
+  function examRing(entries,unit){
+    const colours=['#832043','#247365','#cb8437','#8663a0','#d05e69','#536a82','#8299ac','#ac835f','#d08ca7'];
+    const sum=total(entries.map(x=>x[1]));
+    if(!sum)return empty('No recorded results yet.');
+    let cursor=0;
+    const arcs=entries.map(([,n],i)=>{
+      if(!n)return '';
+      const start=cursor, width=100*n/sum;cursor+=width;
+      return '<circle cx="60" cy="60" r="48" fill="none" stroke="'+colours[i]+'" stroke-width="18" pathLength="100" stroke-dasharray="'+width+' 100" stroke-dashoffset="-'+start+'"/>';
+    }).join('');
+    return '<div class="examRing"><div class="donut"><svg viewBox="0 0 120 120" aria-hidden="true">'+arcs+'</svg><span><b>'+sum+'</b>'+esc(unit)+'</span></div><div class="examLegend">'+
+      entries.map(([key,n],i)=>'<div><i style="background:'+colours[i]+'"></i>'+esc(key)+'<b>'+n+'</b><span>'+pct(n,sum)+'</span></div>').join('')+'</div></div>';
+  }
+  const examGradeChart=stats=>examRing([['Distinctions',total(stats.counts.slice(0,2))],['Credits',total(stats.counts.slice(2,6))],['Passes',total(stats.counts.slice(6,8))],['F9',stats.counts[8]]],'results');
+  function examSubjectSheet(c){
+    const list=c.list.filter(r=>r.items.has(s.examSubject));
+    if(!list.length)return empty('No learners in this subject for the chosen period.');
+    const parts=assessments(c.rules), entries=list.map(r=>r.items.get(s.examSubject)), stats=examStats(entries);
+    const data=[['Learner','Student ID','Class',...parts.map(x=>'CA · '+x),'CA','Exam','Selected %','Grade','Missing marks','Comment'],
+      ...list.map((r,i)=>{const {m,grade,missing}=entries[i]; return [r.pupil.name,r.pupil.code,r.cls.name,...parts.map((_,j)=>m?.caParts?.[j]??''),m?.ca,m?.exam,grade?.score,grade?.grade,missing,m?.comment||''];})];
+    const grades=[['Grade','Count'],...gradeNames.map((g,i)=>[g,stats.counts[i]])];
+    const title=s.examSubject+' marksheet';
+    examOutput(title,c,[[title,data],['Grade counts',grades]]);
+    return countTiles([['Attempted',stats.scores.length],['Missing',stats.missing,'red'],['Mean',examPercent(stats.avg)],['Highest',examPercent(stats.high),'green'],['Lowest',examPercent(stats.low)]])+
+      section(title+' · '+c.scope,examInfo(c.note+' The selected percentage and grade reflect the exam set filter.')+plainTable(data))+
+      '<div class="grid2">'+section('Grade distribution',examGradeChart(stats))+section('Grade counts',plainTable([gradeNames,stats.counts]))+'</div>';
+  }
+  function examPerformance(c){
+    const records=c.list.flatMap(r=>[...r.items.values()]), all=examStats(records);
+    const stats=c.visible.map(name=>[name,examStats(c.list.map(r=>r.items.get(name)).filter(Boolean))]);
+    const data=[['Subject',...gradeNames,'Missed','Attempted','Total','Mean %','Highest','Lowest'],
+      ...stats.map(([name,a])=>[name,...a.counts,a.missing,a.scores.length,a.scores.length?a.total:null,a.avg,a.high,a.low])];
+    const streams=[['Class','Learners','Entered','Missing','Mean %'],...c.classes.map(cls=>{
+      const group=c.list.filter(r=>r.cls===cls), x=examStats(group.flatMap(r=>[...r.items.values()]));
+      return [cls.name,group.length,x.scores.length,x.missing,x.avg];
+    })];
+    const details='Means use entered scores only. Missed counts blank marks for this set.';
+    examOutput('Class performance',c,[['Subject analysis',data],['Class comparison',streams]],details);
+    return countTiles([['Learners',c.list.length],['Entered',all.scores.length],['Missing',all.missing,'red'],['Mean',examPercent(all.avg)]])+
+      '<div class="grid2">'+section('Subject means',examBars(stats.map(([name,a])=>[name,a.avg])))+
+      section('Grade distribution',examGradeChart(all))+'</div>'+
+      section('Subject analysis · '+c.scope,examInfo(c.note+' '+details)+plainTable(data))+
+      (c.classes.length>1?section('Class comparison',examBars(streams.slice(1).map(r=>[r[0],r[4]]))+plainTable(streams)):'');
+  }
+  function examDivisions(c){
+    const values=['I','II','III','IV','U','Pending','Unconfigured','Limited access'];
+    const count=list=>values.map(v=>list.filter(r=>r.division===v).length);
+    const counts=count(c.list), classified=total(counts.slice(0,5));
+    const data=[['Class',...values,'Learners'],...c.classes.map(cls=>{
+      const group=c.list.filter(r=>r.cls===cls);
+      return [cls.name,...count(group),group.length];
+    })];
+    if(c.classes.length>1)data.push(['All selected',...counts,c.list.length]);
+    const roster=[['Learner','Student ID','Class','Aggregate','Division'],...c.list.map(r=>[r.pupil.name,r.pupil.code,r.cls.name,r.aggregate,r.division])];
+    const help='Pending means marks are missing. Unconfigured means this subject count or grading policy has no division bands. Limited access means some subjects are outside your assignment.';
+    examOutput('Division analysis',c,[['By class',data],['By learner',roster]],help);
+    return countTiles([['Learners',c.list.length],['Classified',classified,'green'],['Pending',counts[5]],['Outside scope',counts[6]+counts[7]]])+
+      section('Division distribution · '+c.scope,examInfo(c.note+' '+help)+examRing(values.map((v,i)=>[v,counts[i]]).filter(e=>e[1]),'learners')+plainTable(data))+
+      section('Learner results',plainTable(roster));
+  }
+  function examPage(){
+    const cohort=examCohort();
+    if(!cohort.visible.length)return empty('No subjects are available for this class and assignment.');
+    if(!cohort.list.length)return empty(sameTerm(period())?'No active learners in this class.':'No saved results for this class and period.');
+    const renderView={matrix:examMatrix,missing:examGaps,subject:examSubjectSheet,performance:examPerformance,divisions:examDivisions}[s.academic];
+    return '<div class="stack examResults">'+renderView(cohort)+'</div>';
+  }
+
+  // Academic records use the school year, not the calendar year on the device.
+  const reportViews=['reports','mini','comments'];
+  const nurseryViews=['nursery','evaluation','nurseryReports'];
+  const analysisViews=['matrix','missing','subject','performance','divisions'];
+  const studyGroups=[
+    ['Marks',[['marks','Enter marks'],['matrix','View marks'],['missing','Missing marks'],['subject','Subject marksheet'],['sets','Considered sets']]],
+    ['Report cards',[['reports','End of term'],['mini','Midterm'],['comments','Report comments']]],
+    ['Performance',[['performance','Class performance'],['divisions','Division analysis'],['trends','Trends & support']]],
+    ['Nursery',[['nursery','Assessment'],['evaluation','Evaluation'],['nurseryReports','Nursery reports']]],
+    ['Teaching',[['plans','Teaching & learning'],['syllabus','Syllabus'],['classTeachers','Class teachers']]]
+  ];
+  function academicNav(){
+    const currentGroup=studyGroups.find(([,items])=>items.some(([key])=>key===s.academic))||studyGroups[0];
+    const button=(key,label,chosen)=>'<button type="button" class="'+(chosen?'active':'')+'" aria-pressed="'+chosen+'" data-study="tab" data-tab="academic" data-item="'+key+'">'+esc(label)+'</button>';
+    return '<div class="academicNav"><div class="tabs" role="group" aria-label="Academic areas">'+
+      studyGroups.map(group=>button(group===currentGroup?s.academic:group[1][0][0],group[0],group===currentGroup)).join('')+
+      '</div><div class="academicTools" role="group" aria-label="'+esc(currentGroup[0])+'">'+
+      currentGroup[1].map(([key,label])=>button(key,label,s.academic===key)).join('')+'</div></div>';
+  }
+  function academicPeriods(){
+    const extra=user.role==='teacher'&&reportViews.includes(s.academic)&&s.reportOwner===s.studentId&&s.reportClass===s.classId?s.reportPeriods||[]:[];
+    const year=Number(current().year),years=new Set([year,year-1,year-2]);
+    for(const list of [db.marks,db.grading||[],extra])for(const p of list){
+      if(/^\d{4}$/.test(p?.year))years.add(Number(p.year));
+    }
+    return [...years].sort((a,b)=>b-a).flatMap(y=>[3,2,1].map(i=>({year:String(y),term:'Term '+i})));
+  }
+  const period=()=>academicPeriods().find(p=>periodId(p)===s.term)||current();
+  const yearOptions=()=>[...new Set(academicPeriods().map(x=>x.year))];
+  const termOptions=()=>academicPeriods().filter(p=>p.year===s.studyYear).map(p=>[periodId(p),p.term]);
+  function studyPeriodFilters(){
+    s.studyYear=period().year;
+    return filter('studyYear','Year',yearOptions())+filter('term','Term',termOptions());
+  }
+  // Each stream is a separate class. Only explicitly linked levels can be combined.
+  const levelKey=c=>c?.levelName?.trim()?JSON.stringify([sampleRow(c),c.levelName.trim().toLowerCase()]):'single/'+c?.id;
+  const streamMembers=cls=>availableClasses().filter(c=>levelKey(c)===levelKey(cls));
+  function streamClasses(){
+    const cls=availableClasses().find(c=>c.id===s.classId);
+    if(!cls)return [];
+    return s.allStreams===levelKey(cls)&&analysisViews.includes(s.academic)?streamMembers(cls):[cls];
+  }
+  function streamFilter(combine=false){
+    const classes=availableClasses(), currentClass=classes.find(c=>c.id===s.classId), groups=new Map();
+    if(!currentClass)return classFilter();
+    for(const cls of classes)if(!groups.has(levelKey(cls)))groups.set(levelKey(cls),cls);
+    const key=levelKey(currentClass), members=streamMembers(currentClass);
+    s.studyClass=groups.get(key).id;
+    s.studyStream=combine&&s.allStreams===key?'':s.classId;
+    const choices=[...groups.values()].map(c=>[c.id,c.levelName?c.levelName+(sampleRow(c)?' · Sample':''):recordName(c)]);
+    const streams=members.map(c=>[c.id,c.stream||recordName(c)]);
+    if(combine&&members.length>1)streams.unshift(['','All streams']);
+    return filter('studyClass','Class',choices)+(members.length>1||currentClass.stream?filter('studyStream','Stream',streams):'');
+  }
+  function studyFilterChanged(key,value){
+    if(key==='studyClass'&&availableClasses().some(c=>c.id===value)){
+      s.classId=value;s.allStreams='';
+    }else if(key==='studyStream'){
+      const cls=byId('classes',s.classId), members=streamMembers(cls);
+      if(value===''&&members.length>1&&analysisViews.includes(s.academic))s.allStreams=levelKey(cls);
+      else if(members.some(c=>c.id===value)){s.classId=value;s.allStreams='';}
+    }else if(key==='studyYear'){
+      if(yearOptions().includes(value))s.term=periodId({term:period().term,year:value});
+    }else s[key]=value;
+    if((key==='term'||key==='studyYear')&&s.examSet?.startsWith('part'))s.examSet='final';
+  }
+  function divisionFor(points,subjectCount,per=period()){
+    if(!Number.isFinite(points))return 'Pending';
+    const limits=ruleSet(per).divisionBands;
+    if(subjectCount!==4||!Array.isArray(limits)||limits.length!==4||
+      limits.some((n,i)=>!Number.isInteger(n)||n<4||n>36||(i>0&&n<=limits[i-1])))return 'Unconfigured';
+    const i=limits.findIndex(n=>points<=n);
+    return i<0?'U':['I','II','III','IV'][i];
+  }
+  function assessmentSets(rules,cls){
+    const parts=!sampleRow(cls)&&Array.isArray(rules.caTypes)?rules.caTypes:[];
+    const sets=parts.length?parts.map((label,i)=>({key:'part'+i,label,read:m=>m?.caParts?.[i]??null})):
+      [{key:'ca',label:'CA',read:m=>m?.ca??null}];
+    return [...sets,{key:'exam',label:'Exam',read:m=>m?.exam??null}];
+  }
+  function consideredSets(per,cls,mode){
+    const rules=ruleSet(per),sets=assessmentSets(rules,cls);
+    if(mode==='end')return sets.filter(t=>t.key==='exam'?rules.weight!==100:rules.weight>0);
+    const ca=sets.slice(0,-1), keys=rules.midSets;
+    if(!Array.isArray(keys)||!keys.length)return ca;
+    return sets.filter(t=>keys.includes(t.key)||(t.key==='ca'&&sampleRow(cls)&&keys.some(k=>k.startsWith('part'))));
+  }
+  function consideredScore(m,per,cls,mode){
+    if(mode==='end')return result(m,ruleSet(per))?.score??null;
+    return caAverage(consideredSets(per,cls,mode).map(t=>t.read(m)));
+  }
+  function consideredPage(){
+    const cls=byId('classes',s.classId),rules=ruleSet(),mid=consideredSets(current(),cls,'mid');
+    const sets=assessmentSets(rules,cls), editable=can('grading')&&!sampleRow(cls);
+    const checkboxes=sets.map(t=>'<label><input type="checkbox" name="'+t.key+'" value="include" '+
+      (mid.some(x=>x.key===t.key)?'checked ':'')+(editable?'':'disabled')+'>'+esc(t.label)+'</label>').join('');
+    const explanation='Each selected set counts equally. A learner needs every selected mark for a midterm score.';
+    const choice=sampleRow(cls)?'Sample classes use a single CA mark. Choose a school class to change the school settings.':
+      'This selection applies to every school class for '+periodLabel()+'.';
+    const form='<form class="stack acChecks" data-study-form="midterm"><p>'+esc(explanation)+'</p><fieldset><legend>Include on the midterm report</legend><div class="bar">'+
+      checkboxes+'</div></fieldset><div class="bar between"><p class="muted small">'+esc(choice)+'</p>'+
+      (editable?submit('Save considered sets'):badge('View only','gray'))+'</div></form>';
+    const bands=rules.divisionBands;
+    const bandNote=Array.isArray(bands)&&bands.length===4?'Upper limits for four subjects · '+bands.map((n,i)=>['I','II','III','IV'][i]+' up to '+n).join(' · ')+'. Higher aggregates are U.':
+      'Division bands are unset. An administrator or director can enter approved limits in Grading rules.';
+    return section('Midterm report',form)+section('End of term report',
+      examInfo('The mean of the CA sets counts for '+rules.weight+'% and the exam counts for '+(100-rules.weight)+'%. Only components with a positive weight affect the final mark.')+
+      plainTable([['Set','Share of the result'],...sets.map(t=>[t.label,t.key==='exam'?(100-rules.weight)+'%':rules.weight+'% across '+(sets.length-1)+' CA set(s)'])]))+
+      section('Grading scale',examInfo(bandNote)+plainTable([['Grade',...gradeNames],['Minimum %',...rules.thresholds]]));
+  }
+  async function saveMidterm(values){
+    const cls=byId('classes',s.classId), rules=ruleSet();
+    if(!cls||s.academic!=='sets'||!can('grading')||sampleRow(cls))return toast('Choose a school class with grading permission.');
+    const midSets=assessmentSets(rules,cls).map(t=>t.key).filter(k=>values[k]==='include');
+    if(!midSets.length)return toast('Choose at least one assessment for the midterm report.');
+    const old=consideredSets(current(),cls,'mid').map(t=>t.key);
+    if(JSON.stringify(midSets)===JSON.stringify(old)){
+      const form=$('[data-study-form="midterm"]');if(form)delete form.dataset.edited;
+      return toast('No changes to save.');
+    }
+    if(!confirm('Update midterm reports for all school classes in '+periodLabel()+'?'))return;
+    return commit([{kind:'grading',record:{id:uid(),...rules,...current(),midSets}}],'Midterm sets saved');
+  }
+  function classTeachersPage(){
+    const classes=availableClasses().sort((a,b)=>a.name.localeCompare(b.name,'en',{numeric:true}));
+    const edit=leaders()&&can('classes');
+    const headers=['Class','Level','Stream','Class teacher','Active learners'];
+    const rows=classes.map(c=>[recordName(c),c.levelName||'—',c.stream||'—',
+      c.teacherId?teacherName(c.teacherId):'Unassigned',db.students.filter(p=>p.classId===c.id&&p.status==='Active').length]);
+    outputData('Class teachers',[headers,...rows],periodLabel());
+    return section('Class teachers',examInfo('The assigned class teacher can print class reports. Subject permissions are managed separately under Settings.')+
+      table([...headers,...(edit?['Assignment']:[])],rows.map((fields,i)=>row([...fields.map(esc),...(edit?[action('study-class','Edit class','Pencil','small',classes[i].id)]:[])]))));
+  }
+  function academicsPage(){
+    const key=s.academic, report=reportViews.includes(key), analysis=analysisViews.includes(key), nursery=nurseryViews.includes(key);
+    const timed=report||analysis||nursery||key==='trends', entry=key==='marks';
+    if(!academicPeriods().some(p=>periodId(p)===s.term))s.term=periodId(current());
+    const controls=key==='classTeachers'?'':toolbar(streamFilter(analysis)+
+      (entry||key==='syllabus'?subjectFilter():'')+(timed?studyPeriodFilters():'')+
+      (entry||analysis?examFilters():'')+(key==='plans'?filter('kind','Record type',[['','All types'],...planTypes]):''));
     let content;
-    if (!s.classId) content=empty('No classes are available for this account.');
-    else if (['marks','plans','syllabus'].includes(s.academic)&&!s.subject) content=empty('No subjects available. Check the class subjects and teaching permissions.');
-    else if(s.academic==='marks')content=markSheet();
-    else if(s.academic==='reports')content=reportPage();
-    else if(s.academic==='performance')content=performancePage();
-    else if(s.academic==='syllabus')content=syllabusPage();
+    if(!s.classId)content=empty('No classes are available for this account.');
+    else if(['marks','plans','syllabus'].includes(key)&&!s.subject)content=empty('No subjects available. Check the class subjects and teaching permissions.');
+    else if(entry)content=markSheet();
+    else if(report)content=reportPage();
+    else if(nursery)content=nurseryPage();
+    else if(analysis)content=examPage();
+    else if(key==='trends')content=performancePage();
+    else if(key==='sets')content=consideredPage();
+    else if(key==='classTeachers')content=classTeachersPage();
+    else if(key==='syllabus')content=syllabusPage();
     else content=planPage();
-    return head('Academics',periodLabel(),(s.academic==='marks'&&can('grading')?action('rules','Grading rules','SlidersHorizontal'):'')+(output?exports():''))+
-      '<div class="stack">'+tabs('academic',menu)+filters+content+'</div>';
+    const rulesButton=(entry||key==='sets')&&can('grading')?action('rules','Grading rules','SlidersHorizontal'):'';
+    return head('Academics',periodLabel(timed?period():current()),rulesButton+(output?exports():''))+
+      '<div class="stack">'+academicNav()+controls+content+'</div>';
   }
   const markEntries = (p=current())=>new Map(db.marks.filter(x=>x.classId===s.classId&&x.subject===s.subject&&sameTerm(x,p)).map(x=>[x.studentId,x]));
   function assessments(rules=ruleSet()){
@@ -964,7 +1413,7 @@ const study = (() => {
     outputData(title,out,periodLabel());
     const btn=write?submit('Save marks'):'';
     return countTiles([['Learners',roster.length],['Graded',scores.length,'green'],['Mean score',scores.length?mean(scores)+'%':'—','blue'],['Below '+rules.thresholds[5]+'%',scores.filter(n=>n<rules.thresholds[5]).length,'red']])+
-      `<form data-study-form="marks">${section(title,'<p class="st-help muted small">Continuous assessment (CA) and exam marks are each out of 100. '+(types.length?'The CA score is the mean of all '+types.length+' components. Enter all components together for a pupil or leave all blank.':'Leave missing marks blank.')+'</p>'+table(headings,rows)+(write?'<div class="pad bar between"><span class="muted small">Summaries and exports use saved marks.</span>'+btn+'</div>':''),(write?action('sheet','Import marks','Upload'):'')+btn)}</form>`;
+      `<form data-study-form="marks">${section(title,'<p class="st-help muted small">Continuous assessment (CA) and exam marks are each out of 100. '+(types.length?'The CA score is the mean of all '+types.length+' components. Save each set as it is marked. The CA mean appears when all components are filled.':'Leave missing marks blank.')+'</p><p class="st-help muted small" aria-live="polite" data-exam-count>Showing all learners. Save applies to all edited rows and sets. Exports use saved marks.</p>'+table(headings,rows)+(write?'<div class="pad bar between"><span class="muted small">Summaries and exports use saved marks.</span>'+btn+'</div>':''),(write?action('sheet','Import marks','Upload'):'')+btn)}</form>`;
   }
   const templateHeaders=()=>['Student ID','Learner','Class','Subject','Term',...(assessments().length?assessments().map(t=>'CA · '+t):['CA']),'Exam','Comment'];
   const contextCols=()=>[className(s.classId),s.subject,current().term+' '+current().year];
@@ -1030,6 +1479,7 @@ const study = (() => {
       }
       form.dataset.edited='1';
       closeModal();
+      examAdjustEntry(true);
       toast('Loaded '+changes.length+' row(s). Review and save to confirm.');
     }catch(e){toast(e.message);}
   }
@@ -1050,25 +1500,25 @@ const study = (() => {
         exam=values['exam'+i]===''?null:Number(values['exam'+i]), comment=values['comment'+i].trim();
       if ([...parts,exam].some(v=>v!==null&&(!Number.isFinite(v)||v<0||v>100||Math.abs(10*v-Math.round(10*v))>1e-7)))return toast('Use marks from 0 to 100 with one decimal place.');
       const ca=caAverage(parts);
-      if(ca===null&&parts.some(x=>x!==null))return toast('Enter all CA components for '+p.name+' or leave the whole CA blank.');
-      const caParts=assessments(rules).length&&ca!==null?parts:null;
-      if(ca===null&&exam===null){
+      const caParts=assessments(rules).length&&parts.some(x=>x!==null)?parts:null;
+      if(ca===null&&exam===null&&!caParts){
         if(comment)return toast('Enter a mark for '+p.name+' before adding a comment.');
         if(prior) changes.push({kind:'marks',record:prior,remove:true});
         continue;
       }
       if(ca===prior?.ca&&exam===prior?.exam&&comment===(prior.comment||'')&&JSON.stringify(caParts)===JSON.stringify(prior.caParts||null))continue;
       const score=result({ca,exam},rules)?.score??null;
-      changes.push({kind:'marks',record:{id:uid(),...prior,...current(),studentId:p.id,classId:p.classId,subject:s.subject,ca,exam,score,comment,...(assessments(rules).length?{caParts}:{})}});
+      const initials=user.role==='teacher'?String(user.name||'').trim().split(/\s+/).slice(0,4).map(n=>[...n][0]||'').join('').toUpperCase():'';
+      changes.push({kind:'marks',record:{id:uid(),...prior,...current(),studentId:p.id,classId:p.classId,subject:s.subject,ca,exam,score,comment,initials,...(assessments(rules).length?{caParts}:{})}});
     }
     const deletions=changes.filter(x=>x.remove).length;
-    if(deletions&&!confirm('Clearing both marks removes '+deletions+' saved result(s). Continue?'))return;
+    if(deletions&&!confirm('Clearing all marks removes '+deletions+' saved result(s). Continue?'))return;
     return changes.length?commit(changes,'Marks saved'):toast('No marks have changed.');
   }
   function editRules() {
     if(!can('grading'))return;
     const rules=ruleSet();
-    const locked=db.marks.some(m=>!sampleRow(m)&&sameTerm(m)&&m.ca!=null), manager=['admin','director'].includes(user.role);
+    const locked=db.marks.some(m=>!sampleRow(m)&&sameTerm(m)&&(m.ca!=null||m.caParts?.some(v=>v!=null))), manager=['admin','director'].includes(user.role);
     submitForm('rules','Grading rules',
       `<p class="muted">Changes apply across the school for ${esc(periodLabel())}. The exam carries the remaining weight.</p>`+
       input('weight','Continuous assessment weight (%)','number',rules.weight,'required min="0" max="100"')+
@@ -1076,7 +1526,9 @@ const study = (() => {
       '<p class="muted small">'+(locked?'Types are locked because this term already contains real CA marks.':'Optional. Choose up to six assessment types before the first real CA mark. All types count equally towards CA. Leave blank for a single score. Sample classes retain a single CA score.')+'</p>'+
       (manager?field('Grading approval reference (internal)', '<input type="text" name="gradePolicy" maxlength="120" placeholder="e.g. Academic committee minute 12" value="'+esc(rules.gradePolicy||'')+'">')+
       select('showRank','Class ranking for academic leaders',[['off','Off'],['on','Permitted by approved policy']],rules.showRank===true?'on':'off'):'<p>Class ranking is '+(rules.showRank===true?'on':'off')+'. Only the administrator or director can change the ranking policy.</p>')+
-      '<p class="muted small">Ranking requires a school approval reference. It appears only in Performance for leaders. Only complete results for the current class roster count.</p>'+
+      '<p class="muted small">Ranking requires approval and appears under Trends &amp; support for leaders. Only complete results for the current class roster count.</p>'+
+      (manager?'<fieldset class="acDivision"><legend>Division limits</legend><p class="muted small">For classes with four subjects, enter the highest aggregate for each division. Above IV is U. Leave all four empty to turn off divisions.</p>'+
+        '<div class="grid2">'+['I','II','III','IV'].map((v,i)=>input('band'+i,'Division '+v,'number',rules.divisionBands?.[i]??'','min="4" max="36" step="1"')).join('')+'</div></fieldset>':'')+
       '<h3>Minimum percentage by grade</h3><div class="grid3">'+gradeNames.map((g,i)=>input(g,g,'number',rules.thresholds[i],i===8?'readonly':'required min="1" max="100"')).join('')+'</div>','Apply rules');
   }
   async function saveRules(values) {
@@ -1088,7 +1540,20 @@ const study = (() => {
     const manager=['admin','director'].includes(user.role);
     const gradePolicy=manager?(values.gradePolicy||'').trim():(ruleSet().gradePolicy||''),showRank=manager?values.showRank==='on':ruleSet().showRank===true;
     if(showRank&&!gradePolicy)return toast('Enter the approving school policy or keep ranking off.');
-    const rules={id:uid(),...ruleSet(),...current(),thresholds,weight:Number(values.weight),caTypes,gradePolicy,showRank};
+    const previous=ruleSet(), newTypes=JSON.stringify(previous.caTypes||[])!==JSON.stringify(caTypes);
+    const rules={id:uid(),...previous,...current(),thresholds,weight:Number(values.weight),caTypes,gradePolicy,showRank};
+    if(manager){
+      const raw=[0,1,2,3].map(i=>values['band'+i]??'');
+      const bands=raw.every(n=>n==='')?[]:raw.map(Number);
+      if(bands.some((v,i)=>!Number.isInteger(v)||v<4||v>36||(i>0&&v<=bands[i-1])))return toast('Enter four increasing division limits from 4 to 36, or clear all four.');
+      if(bands.length&&!gradePolicy)return toast('Enter the school approval reference for these division limits.');
+      rules.divisionBands=bands;
+    }
+    if(newTypes){
+      if(db.marks.some(m=>!sampleRow(m)&&sameTerm(m)&&(m.ca!=null||m.caParts?.some(v=>v!=null))))return toast('Assessment types are locked after CA entry starts.');
+      if(previous.midSets?.length&&!confirm('Changing assessment types resets midterm reports to all CA sets. Continue?'))return;
+      rules.midSets=[];
+    }
     const changes=[{kind:'grading',record:rules}];
     for (const m of db.marks.filter(x=>sameTerm(x,rules))) {
       const score=result(m,rules)?.score??null;
@@ -1097,82 +1562,408 @@ const study = (() => {
     if(changes.length>1&&!confirm('Recalculate '+(changes.length-1)+' affected marks for '+periodLabel()+'?'))return;
     return commit(changes,'Grading rules updated');
   }
-  function learnerCard(p,per,card=null){
-    const entries=card?card.marks:db.marks.filter(m=>m.studentId===p.id&&sameTerm(m,per));
-    if(user.role==='teacher'&&!card)return empty('Choose a student to view the report card.');
-    const classId=card?.classId||entries[0]?.classId||p.classId, cls=byId('classes',classId);
-    const subjects=[...new Set([...subjectsFor(cls),...entries.map(m=>m.subject)])];
-    const rules=ruleSet(per), stats=attendanceStats(db.attendance.filter(a=>a.studentId===p.id&&sameTerm(a,per)));
-    const completed=[];
-    const rows=subjects.map(subject=>{
-      const m=entries.find(x=>x.subject===subject), r=result(m,rules);
-      if (r)completed.push(r);
-      return row([subject,m?.ca??'—',m?.exam??'—',r?.score??'—',r?.grade??'—',m?.comment||''].map(esc));
-    });
-    const ready=completed.length>0 && completed.length===subjects.length;
-    const avg=mean(completed.map(t=>t.score));
-    return `<article class="st-card">
-      <div class="bar between"><div><h2>${esc(p.name)}</h2><p>${esc(p.code)} · ${esc(cls?.name||'—')} · ${esc(p.category||'')}</p></div><strong>${esc(periodLabel(per))}</strong></div>
-      ${entries.length?table(['Subject','CA ('+rules.weight+'%)','Exam ('+(100-rules.weight)+'%)','Final %','Grade','Comment'],rows):empty('No marks have been recorded for this term.')}
-      <div class="st-facts">
-       <div>Graded subjects<strong>${completed.length} / ${subjects.length}</strong></div>
-       <div>Mean score<strong>${ready?avg+'%':'Pending'}</strong></div>
-       <div>Aggregate<strong>${ready?total(completed.map(t=>t.points)):'Pending'}</strong></div>
-       <div>Attendance<strong>${stats.count?stats.present+stats.late+' / '+stats.count:'—'}</strong></div>
-      </div>
-      <p class="muted small">Continuous assessment (CA) and examination scores are out of 100. The final mark is weighted.</p>
-      <div class="st-signatures"><div>Class teacher</div><div>Director of studies</div><div>Headteacher and stamp</div></div>
-    </article>`;
+  // A report belongs to one learner, class, term and reporting period.
+  const reportMode=()=>s.academic==='mini'||(s.academic==='comments'&&s.noteMode==='mid')?'mid':'end';
+  const reportTitle=mode=>mode==='mid'?'Midterm report card':'End of term report card';
+  const reportContext=(per,classId,mode)=>({classId,term:per.term,year:String(per.year),mode});
+  const reportDateKey=c=>JSON.stringify([c.classId,c.term,c.year]);
+  function reportRoster(per){
+    const teacher=user.role==='teacher',enrolled=new Set(db.marks.filter(m=>sameTerm(m,per)&&m.classId===s.classId).map(m=>m.studentId));
+    return db.students.filter(p=>teacher?p.classId===s.classId:
+      enrolled.has(p.id)||p.classId===s.classId&&p.status==='Active').sort((a,b)=>a.name.localeCompare(b.name));
   }
-  function printReport(studentId,per=current()) {
+  function learnerCard(p,ctx,card,notes,dates={}){
+    const cls=byId('classes',ctx.classId),mode=ctx.mode;
+    const entries=card?card.marks:db.marks.filter(m=>m.studentId===p.id&&m.classId===ctx.classId&&sameTerm(m,ctx));
+    if(user.role==='teacher'&&!card)throw Error('Choose a learner in your assigned class.');
+    const subjects=[...new Set([...subjectsFor(cls),...entries.map(m=>m.subject)])];
+    const rules=ruleSet(ctx),sets=consideredSets(ctx,cls,mode);
+    const stats=attendanceStats(db.attendance.filter(a=>a.studentId===p.id&&sameTerm(a,ctx)&&(!a.classId||a.classId===ctx.classId)));
+    const note=notes.notes.find(n=>n.studentId===p.id)||{};
+    const completed=[],totals=sets.map(()=>[]),school=config();
+    const rows=subjects.map(subject=>{
+      const m=entries.find(x=>x.subject===subject);
+      const columns=sets.map((set,i)=>{
+        const score=m?set.read(m):null;
+        if(!Number.isFinite(score))return '—';
+        totals[i].push(score);
+        return esc(score);
+      });
+      const score=m?consideredScore(m,ctx,cls,mode):null;
+      const grade=Number.isFinite(score)?result({ca:score,exam:score},rules):null;
+      if(grade)completed.push(grade);
+      return row(['<b>'+esc(subject)+'</b>',...columns,grade?'<strong>'+esc(grade.score)+'</strong>':'—',gradePill(grade),
+        '<div class="rc-comment">'+esc(m?.comment||'—')+'</div>',esc(m?.initials||'')]);
+    });
+    const ready=completed.length>0&&completed.length===subjects.length;
+    const points=ready?total(completed.map(g=>g.points)):null;
+    const division=ready?divisionFor(points,subjects.length,ctx):'Pending';
+    const sum=values=>values.length===subjects.length&&values.length?esc(round(total(values))):'—';
+    rows.push('<tr class="rc-total"><th scope="row">Total</th>'+[...totals.map(sum),sum(completed.map(c=>c.score))].map(x=>'<td>'+x+'</td>').join('')+'<td colspan="3">'+esc(completed.length+' of '+subjects.length+' graded')+'</td></tr>');
+    const details=[['Mean score',ready?mean(completed.map(g=>g.score))+'%':'Pending'],['Aggregate',points??'Pending'],
+      ['Division',division==='Unconfigured'?'—':division],['Attendance',stats.count?(stats.present+stats.late)+' / '+stats.count:'—']];
+    const list=sets.map(t=>t.label).join(', ');
+    const scale=gradeNames.map((name,i)=>'<div><b>'+esc(name)+'</b><span>'+esc(rules.thresholds[i])+'%</span></div>').join('');
+    const comments=[['Class teacher',note.classComment],['Headteacher',note.headComment]].map(([title,content])=>
+      '<div><dt>'+title+'</dt><dd>'+esc(content||'')+'</dd></div>').join('');
+    const termDates=[['Term ends',dates.end],['Next term starts',dates.next]].filter(([,v])=>v)
+      .map(([title,v])=>'<span>'+esc(title)+' <b>'+esc(fmtDate(v))+'</b></span>').join('');
+    return '<article class="st-card rc-card">'+
+      '<div class="printheader rc-school"><img src="'+CREST+'" width="68" height="68" alt=""><div><h2>'+esc(school.name)+'</h2><p>'+esc(school.location)+'</p><p>'+esc([school.phone,school.email].filter(Boolean).join(' · '))+'</p></div></div>'+
+      '<h1 class="rc-title">'+reportTitle(mode)+'</h1>'+
+      '<div class="bar between rc-learner"><div><h2>'+esc(p.name)+(sampleRow(p)?' · Sample':'')+'</h2><p class="muted">'+esc([p.code,cls?.name,p.category].filter(Boolean).join(' · '))+'</p></div><strong>'+esc(periodLabel(ctx))+'</strong></div>'+
+      (entries.length?table(['Subject',...sets.map(t=>t.label),'Score %','Grade','Comment','Initials'],rows):empty('No marks have been recorded for this term.'))+
+      '<div class="st-facts">'+details.map(([k,v])=>'<div>'+esc(k)+'<strong>'+esc(v)+'</strong></div>').join('')+'</div>'+
+      '<p class="muted small rc-sets">'+esc(list?'Included assessments · '+list:'No assessments selected.')+
+      (!ready?' · Incomplete results are pending.':'')+'</p>'+
+      '<div class="rc-grade"><strong>Minimum mark by grade</strong><div class="rc-scale">'+scale+'</div></div>'+
+      '<dl class="rc-comments">'+comments+'</dl>'+
+      (termDates?'<div class="bar rc-dates">'+termDates+'</div>':'')+
+      '<div class="st-signatures"><div>Class teacher</div><div>Director of studies</div><div>Headteacher and stamp</div></div>'+
+      '<div class="rc-footer">'+esc([school.motto,fmtDate(today())].filter(Boolean).join(' · '))+'</div></article>';
+  }
+  async function readReportNotes(ctx){
+    const notes=await Cloud.reportNotes(ctx);
+    if(!Array.isArray(notes?.notes))throw Error('The report comments could not be verified. Reload this report.');
+    return notes;
+  }
+  async function readStaffCard(person,ctx,print){
+    if(user.role!=='teacher')return null;
+    if(person.classId!==ctx.classId||!user.classIds?.includes(ctx.classId))throw Error('Select a learner in your assigned class.');
+    const {classId,term,year}=ctx;
+    const card=await Cloud.teacherCard({studentId:person.id,classId,term,year,print});
+    if(!card||card.studentId!==person.id||card.classId!==classId||!sameTerm(card,ctx)||
+      !Array.isArray(card.marks)||typeof card.canPrint!=='boolean')throw Error('Unable to verify the report card. Refresh and try again.');
+    if(print&&!card.canPrint)throw Error('Only the assigned class teacher can print these reports.');
+    return card;
+  }
+  // Profile and family shortcuts always open the current end of term card.
+  async function printReport(studentId,per=current()){
     const p=byId('students',studentId);
     if(!p||!sees('marks'))return toast('Learner not available.');
-    if(user.role==='teacher')return fetchTeacherCard(true);
-    return printDoc('Term report card',learnerCard(p,per));
+    if(route==='academics'&&['reports','mini'].includes(s.academic)&&studentId===s.studentId&&$('#teacherCard'))return fetchTeacherCard(true);
+    if(user.role==='teacher')return go('academics',{studentId});
+    const owner=user,place=route,ctx=reportContext(per,p.classId,'end');
+    try{
+      const notes=await readReportNotes(ctx);
+      if(owner===user&&place===route&&byId('students',studentId)===p&&!enforceIdle()){
+        printDoc(reportTitle('end'),'<div class="rc-print">'+learnerCard(p,ctx,null,notes)+'</div>');
+      }
+    }catch(e){if(owner===user)toast(e.message);}
   }
   function reportPage(){
-    const per=period(), teacher=user.role==='teacher';
-    const enrolled=new Set(db.marks.filter(m=>sameTerm(m,per)&&m.classId===s.classId).map(m=>m.studentId));
-    const people=db.students.filter(p=>teacher?p.classId===s.classId:
-      enrolled.has(p.id)||p.classId===s.classId&&p.status==='Active').sort((a,b)=>a.name.localeCompare(b.name));
-    if (!people.length)return empty('No learners for this term.');
-    const person=people.find(x=>x.id===s.studentId)||people[0];
-    s.studentId=person.id;
-    const chooser=filter('studentId','Learner',people.map(x=>[x.id,recordName(x)+' · '+x.code+(x.status&&x.status!=='Active'?' · '+x.status:'')]));
-    return '<section class="panel"><div class="bar between pad">'+chooser+
-      (teacher?'<div id="teacherPrint"></div>':action('card','Print report card','Printer','primary'))+'</div>'+
-      (teacher?'<div id="teacherCard" class="pad" aria-live="polite">Loading report card…</div>':learnerCard(person,per))+'</section>';
+    const people=reportRoster(period());
+    if(!people.length)return empty('No learners for this term.');
+    const commenting=s.academic==='comments';
+    if(!people.some(x=>x.id===s.studentId))s.studentId=people[0].id;
+    if(!s.noteMode)s.noteMode='end';
+    const chooser=commenting?filter('noteMode','Report',[['end','End of term'],['mid','Midterm']]):
+      filter('studentId','Learner',people.map(x=>[x.id,recordName(x)+' · '+x.code+(x.status&&x.status!=='Active'?' · '+x.status:'')]));
+    return '<section class="panel"><div class="bar between pad rc-actions">'+chooser+
+      '<div id="teacherPrint" class="bar"></div></div><div id="teacherCard" aria-live="polite">'+
+      empty(commenting?'Loading comments…':'Loading report card…')+'</div></section>';
   }
-  // Read one complete card without granting write access to other subjects.
-  // A print request is authorised again even if the class teacher changed while viewing.
+  function reportCommentList(people,notes){
+    const indexed=new Map(notes.notes.map(n=>[n.studentId,n]));
+    const rows=people.map(p=>{
+      const n=indexed.get(p.id)||{},editable=p.classId===s.classId&&(notes.canClass||notes.canHead);
+      const text=v=>'<div class="rc-preview">'+(v?esc(v):'<span class="muted">Pending</span>')+'</div>';
+      return row([person(p),text(n.classComment),text(n.headComment),'<div class="bar st-buttons">'+
+        (editable?action('rc-edit',n.classComment||n.headComment?'Edit':'Add','Pencil','small',p.id):'')+
+        action('rc-view','View card','BookOpen','small',p.id)+'</div>']);
+    });
+    const count=k=>people.filter(p=>indexed.get(p.id)?.[k]).length;
+    return '<p class="st-help muted small">'+esc(people.length+' learners · '+count('classComment')+' class teacher comments · '+count('headComment')+' headteacher comments')+'</p>'+
+      table(['Learner','Class teacher','Headteacher','Report'],rows);
+  }
+  function editReportComment(ctx,p,notes,active){
+    if(!active()||p.classId!==ctx.classId||!(notes.canClass||notes.canHead))return;
+    const n=notes.notes.find(x=>x.studentId===p.id)||{};
+    const editor=(label,key,allowed)=>field(label,'<textarea name="'+key+'" rows="3" maxlength="600" '+(allowed?'':'readonly')+'>'+esc(n[key])+'</textarea>');
+    modal('Report comments','<form id="rc-comments" class="stack"><div><h3>'+esc(p.name)+'</h3><p class="muted small">'+
+      esc([className(ctx.classId),reportTitle(ctx.mode),periodLabel(ctx)].join(' · '))+'</p></div>'+
+      editor('Class teacher','classComment',notes.canClass)+editor('Headteacher','headComment',notes.canHead)+footer('Save comments')+'</form>');
+    const form=$('#rc-comments');
+    form.onsubmit=async e=>{
+      e.preventDefault();
+      if(!active()||form.dataset.saving||enforceIdle())return;
+      const update={...ctx,studentId:p.id,revision:n.revision??0};
+      for(const [key,allowed] of [['classComment',notes.canClass],['headComment',notes.canHead]]){
+        const text=form.elements[key].value.trim();
+        if(allowed&&text!==(n[key]||''))update[key]=text;
+      }
+      if(update.classComment===undefined&&update.headComment===undefined)return closeModal();
+      form.dataset.saving='1';
+      const button=form.querySelector('[type="submit"]');
+      button.disabled=true;
+      try{
+        await Cloud.saveReportNote(update);
+        if(!active())return;
+        if(form.isConnected)closeModal();
+        toast('Report comments saved.');
+        await fetchTeacherCard();
+      }catch(e){if(active())toast(e.message||'Unable to save comments. Reload the report and try again.');}
+      finally{delete form.dataset.saving;button.disabled=false;}
+    };
+  }
+  function editReportDates(ctx,active){
+    const key=reportDateKey(ctx),dates=s.reportDates?.[key]||{};
+    modal('Report dates','<form id="rc-dates" class="stack"><p>'+esc(className(ctx.classId)+' · '+periodLabel(ctx))+'</p>'+
+      input('end','Term ends','date',dates.end,'min="1901-01-01" max="9998-12-31"')+
+      input('next','Next term starts','date',dates.next,'min="1901-01-01" max="9998-12-31"')+
+      '<p class="muted small">Optional. Dates apply to this class and term for this session only. Clear them to leave them off the printed cards.</p>'+footer('Apply dates')+'</form>');
+    $('#rc-dates').onsubmit=e=>{
+      e.preventDefault();
+      if(!active())return;
+      const {end,next}=Object.fromEntries(new FormData(e.currentTarget));
+      if(end&&next&&next<=end)return toast('Next term must start after the end of this term.');
+      if(!s.reportDates)s.reportDates={};
+      s.reportDates[key]={end,next};
+      closeModal();
+      render();
+    };
+  }
+  // Every teacher print, including each individual in a batch, is authorised again.
   async function fetchTeacherCard(print=false){
-    if(user?.role!=='teacher'||route!=='academics'||s.academic!=='reports')return;
-    const panel=$('#teacherCard'),tools=$('#teacherPrint'),student=byId('students',s.studentId);
-    if(!panel?.isConnected||!tools||!student||panel.dataset.loading||student.classId!==s.classId)return;
-    if(print&&!tools.querySelector('[data-study="card"]'))return;
-    const owner=user,per=period(),classId=s.classId,studentId=student.id;
-    const active=()=>owner===user&&panel.isConnected&&studentId===s.studentId&&classId===s.classId&&
-      route==='academics'&&s.academic==='reports'&&periodId(per)===s.term;
+    if(!user||route!=='academics'||!['reports','mini','comments'].includes(s.academic))return;
+    const panel=$('#teacherCard'),tools=$('#teacherPrint');
+    if(!panel?.isConnected||!tools||panel.dataset.loading)return;
+    const owner=user,view=s.academic,ctx=reportContext(period(),s.classId,reportMode()),people=reportRoster(ctx);
+    const student=people.find(p=>p.id===s.studentId);
+    if(!student)return;
+    const active=()=>owner===user&&panel.isConnected&&route==='academics'&&s.academic===view&&
+      student.id===s.studentId&&ctx.classId===s.classId&&periodId(ctx)===s.term&&ctx.mode===reportMode();
+    const list=view==='comments',batch=print==='class';
+    if(print&&(list||!tools.querySelector(batch?'[data-study="rc-batch"]':'[data-study="card"]')))return;
+    const targets=batch?people.filter(p=>p.status==='Active'&&sampleRow(p)===sampleRow(student)):[student];
+    if(batch&&(!targets.length||!confirm('Print '+targets.length+(sampleRow(student)?' sample':'')+' report cards for active learners in '+className(ctx.classId)+'?')))return;
     panel.dataset.loading='1';
     tools.textContent=print?'Checking print access…':'';
     try{
-      const card=await Cloud.teacherCard({studentId,classId,term:per.term,year:String(per.year),print});
+      const notes=await readReportNotes(ctx);
       if(!active())return;
-      if(!card||card.studentId!==studentId||card.classId!==classId||!sameTerm(card,per)||
-        !Array.isArray(card.marks)||typeof card.canPrint!=='boolean')throw Error('Unable to verify this report card. Refresh and try again.');
-      s.reportPeriods=Array.isArray(card.periods)?card.periods:[];
-      s.reportOwner=studentId;s.reportClass=classId;
-      const menu=$('[data-study-filter="term"]');
-      if(menu)menu.innerHTML=options(academicPeriods().map(p=>[periodId(p),periodLabel(p)]),s.term);
-      const html=learnerCard(student,per,card);
-      panel.innerHTML=html;
-      tools.innerHTML=card.canPrint?action('card','Print report card','Printer','primary'):'<span class="muted small">View only · Class teacher prints</span>';
-      if(print&&card.canPrint)printDoc('Term report card',html);
+      const dates=s.reportDates?.[reportDateKey(ctx)];
+      const bindActions=(canPrint=false)=>{
+        tools.innerHTML=list?action('reload-card','Refresh','RefreshCw'):
+          ((student.classId===ctx.classId&&(notes.canClass||notes.canHead)?action('rc-edit','Comments','Pencil','',student.id):'')+
+          (canPrint?action('rc-dates','Dates','CalendarDays')+action('rc-batch','Print class','Printer')+
+            action('card','Print report card','Printer','primary'):'<span class="muted small">View only · Class teacher prints</span>'));
+        const interact=e=>{
+          const btn=e.target.closest('[data-study]');
+          if(!btn||!active()||panel.dataset.loading)return;
+          const key=btn.dataset.study,p=people.find(x=>x.id===btn.dataset.item);
+          if(key==='rc-edit'&&p)editReportComment(ctx,p,notes,active);
+          if(key==='rc-dates'&&canPrint)editReportDates(ctx,active);
+          if(key==='rc-batch'&&canPrint)void fetchTeacherCard('class');
+          if(key==='rc-view'&&p){s.studentId=p.id;s.academic=ctx.mode==='mid'?'mini':'reports';render();}
+        };
+        panel.onclick=tools.onclick=interact;
+      };
+      if(list){
+        panel.innerHTML=reportCommentList(people,notes);
+        bindActions();
+        return;
+      }
+      const cards=[];
+      for(const p of targets){
+        if(!active()||enforceIdle())return;
+        if(batch)tools.textContent='Checking report '+(cards.length+1)+' of '+targets.length+'…';
+        const card=await readStaffCard(p,ctx,!!print);
+        if(!active())return;
+        if(!batch&&card){
+          s.reportPeriods=Array.isArray(card.periods)?card.periods:[];
+          s.reportOwner=p.id;s.reportClass=ctx.classId;
+          const menu=$('[data-study-filter="term"]');
+          const years=$('[data-study-filter="studyYear"]');
+          if(years)years.innerHTML=options(yearOptions(),s.studyYear);
+          if(menu)menu.innerHTML=options(termOptions(),s.term);
+        }
+        const canPrint=card?card.canPrint:leaders()&&sees('marks');
+        if(print&&!canPrint)throw Error('This account cannot print class reports.');
+        const html=learnerCard(p,ctx,card,notes,dates);
+        cards.push(html);
+        if(!batch){
+          panel.innerHTML=html;
+          bindActions(canPrint);
+        }
+      }
+      if(batch)bindActions(true);
+      if(print&&active()&&!enforceIdle())printDoc(reportTitle(ctx.mode),'<div class="rc-print">'+cards.join('')+'</div>');
     }catch(e){
       if(!active())return;
       tools.innerHTML=action('reload-card','Reload report','RefreshCw');
-      panel.textContent=e.message||'Could not load the report card.';
-    }finally{delete panel.dataset.loading}
+      panel.innerHTML=empty(e.message||'Could not load the report. Please try again.');
+    }finally{delete panel.dataset.loading;}
+  }
+  // Nursery progress is descriptive. It does not feed scores, aggregates or ranks.
+  function nurseryPage(){
+    const owner=user, tab=s.academic, classId=s.classId, per=period(), now=sameTerm(per);
+    const areas=subjectsFor(byId('classes',classId)), selected=tab==='nursery';
+    const request={classId,mode:'nursery',term:per.term,year:String(per.year)};
+    const levels=['Emerging','Developing','Secure','Extending'];
+    const colours=['amber','blue','green','purple'];
+    const stages=[['','Not assessed'],...levels];
+    const notes=[['evaluation','Overall evaluation','Describe progress, strengths and the next step.'],
+      ['classComment','Class teacher’s comment','Suggest an activity to practise at home.'],
+      ['headComment','Headteacher’s comment','Add the headteacher’s feedback.']];
+    const title='Nursery progress report', id='nursery-'+uid();
+    let panel, data, students, subjects, rows, pupil, area, locked=false;
+    const currentView=()=>panel?.isConnected&&route==='academics'&&owner===user&&tab===s.academic&&classId===s.classId&&sameTerm(per,period());
+    const itemKey=(studentId,field='nursery',subject='')=>JSON.stringify([studentId,field,subject]);
+    const get=(...args)=>rows.get(itemKey(...args))||{};
+    const hasReport=p=>notes.some(([key])=>get(p.id,key).text)||subjects.some(a=>get(p.id,'nursery',a).level);
+    const canAssess=subject=>now&&areas.includes(subject)&&allowedSubject(subject)&&(data.canEdit===true||can('marks'));
+    const canNote=field=>now&&(field==='headComment'?data.canHeadComment:data.canClassComment)===true;
+    const trigger=(key,label,name,cls='')=>'<button type="button" class="btn '+cls+'" data-nursery="'+key+'">'+icon(name,16)+esc(label)+'</button>';
+    const refresh=()=>trigger('reload','Refresh','RefreshCw','small');
+    const browse=(label,items,value)=>field(label,'<select data-nursery-choice>'+options(items,value)+'</select>');
+    function read(response){
+      if(!Array.isArray(response?.items))throw Error('The nursery register could not be read. Try refreshing it.');
+      data=response;
+      rows=new Map(data.items.map(r=>[itemKey(r.studentId,r.field,r.subject||''),r]));
+      const recorded=new Set(data.items.filter(r=>r.text||r.level).map(r=>r.studentId));
+      students=now?activeRoster():db.students.filter(p=>recorded.has(p.id)).sort((a,b)=>a.name.localeCompare(b.name));
+      subjects=[...new Set([...areas,...data.items.filter(r=>r.field==='nursery'&&r.level).map(r=>r.subject)])];
+      pupil=students.find(p=>p.id===s.nurseryId)||students[0];
+      area=subjects.includes(s.nurseryArea)?s.nurseryArea:subjects.find(canAssess)||subjects[0];
+    }
+    function summary(){
+      const counts=[...levels,''].map(level=>students.filter(p=>(get(p.id,'nursery',area).level||'')===level).length);
+      const key=counts.map((n,i)=>'<span><i aria-hidden="true"></i>'+esc(levels[i]||'Not assessed')+' <b>'+n+'</b></span>').join('');
+      return '<div class="nr-scale"><div class="nr-track" aria-hidden="true">'+counts.map(n=>'<i style="flex:'+n+'"></i>').join('')+
+        '</div><div class="nr-legend">'+key+'</div><details><summary>What the levels mean</summary>'+
+        '<p class="muted small">Emerging — needs help. Developing — works with prompts. Secure — works independently. Extending — applies the skill in new situations.</p></details></div>';
+    }
+    function assessment(){
+      if(!area)return empty('Add the nursery learning areas as subjects in Classes first.');
+      const edit=canAssess(area), labels=['Learner','Progress','Observation'];
+      const lines=students.map((p,i)=>{
+        const r=get(p.id,'nursery',area);
+        const rating=edit?'<select name="level'+i+'" aria-label="Progress for '+esc(p.name)+'">'+options(stages,r.level||'')+'</select>':esc(r.level||'Not assessed');
+        const note=edit?'<textarea name="note'+i+'" maxlength="600" rows="2" aria-label="Observation for '+esc(p.name)+'" placeholder="A skill you observed">'+esc(r.text)+'</textarea>':esc(r.text||'—');
+        return row([person(p),rating,note],labels);
+      });
+      return '<form data-study-form="nursery">'+section('Nursery assessment',summary()+table(labels,lines)+
+        (edit?'<div class="pad bar between"><small class="muted">The chart shows saved assessments.</small>'+submit('Save assessments')+'</div>':''),
+        browse('Learning area',subjects,area)+refresh()+(edit?submit('Save assessments'):badge('View only','gray')))+'</form>';
+    }
+    function observations(p){
+      return table(['Learning area','Progress','Observation'],subjects.map(a=>{
+        const r=get(p.id,'nursery',a), i=levels.indexOf(r.level);
+        return row([esc(a),i<0?'Not assessed':badge(r.level,colours[i]),esc(r.text)]);
+      }));
+    }
+    function evaluation(){
+      const editable=notes.some(([key])=>canNote(key));
+      const inputs=notes.map(([key,label,hint])=>{
+        const value=get(pupil.id,key).text;
+        return canNote(key)?field(label,'<textarea maxlength="600" name="'+key+'" placeholder="'+esc(hint)+'">'+esc(value)+'</textarea>'):
+          '<div><h3>'+esc(label)+'</h3><p class="nr-note">'+esc(value||'Awaiting feedback')+'</p></div>';
+      });
+      return '<div class="nr-notes">'+observations(pupil)+'<form data-study-form="nursery" class="stack pad">'+inputs.join('')+
+        (editable?'<div class="bar">'+submit('Save evaluation')+'</div>':badge('View only','gray'))+'</form></div>';
+    }
+    function report(p){
+      const attendance=attendanceStats(db.attendance.filter(r=>r.studentId===p.id&&sameTerm(r,per)));
+      const summary=subjects.filter(a=>get(p.id,'nursery',a).level).length+' of '+subjects.length+' areas assessed';
+      return '<article class="st-card nr-report"><div class="bar between"><div><h2>'+esc(recordName(p))+'</h2><p>'+esc(p.code)+' · '+esc(className(classId))+
+        '</p></div><strong>'+esc(periodLabel(per))+'</strong></div><p class="small muted">'+summary+(attendance.count?' · Attended '+(attendance.present+attendance.late)+' of '+attendance.count+' recorded days':'')+'</p>'+
+        observations(p)+notes.map(([key,label])=>'<div class="nr-note"><strong>'+esc(label)+'</strong><p>'+esc(get(p.id,key).text||'—')+'</p></div>').join('')+
+        '<div class="st-signatures"><div>Class teacher</div><div>Headteacher</div><div>School stamp</div></div></article>';
+    }
+    function draw(){
+      if(!students.length){panel.innerHTML=empty(now?'No active learners in this class.':'No saved nursery records for this term.');return;}
+      if(selected){panel.innerHTML=assessment();return;}
+      const chooser=browse('Learner',students.map(p=>[p.id,recordName(p)+' · '+p.code+(hasReport(p)?'':' · No entry')]),pupil.id);
+      if(tab==='evaluation'){panel.innerHTML=section('Nursery evaluation',evaluation(),chooser+refresh());return;}
+      const ready=students.filter(hasReport);
+      const buttons=data.canPrint===true?(hasReport(pupil)?trigger('print','Print report','Printer','primary'):'')+
+        (ready.length?trigger('class','Print class ('+ready.length+')','Printer'):''):badge('View only','gray');
+      panel.innerHTML=section(title,'<p class="st-help muted small">'+ready.length+' of '+students.length+
+        ' learners have saved entries. Class printing skips blank reports.</p>'+
+        (hasReport(pupil)?report(pupil):empty('No nursery records for this learner yet.')),chooser+refresh()+buttons);
+    }
+    function collect(form){
+      const changes=[];
+      function add(studentId,field,text,subject='',level=''){
+        const prior=get(studentId,field,subject);
+        text=text.trim();
+        if((prior.text||'')!==text||(prior.level||'')!==level)
+          changes.push({studentId,field,subject,text,level,revision:prior.revision||0});
+      }
+      if(selected&&canAssess(area)){
+        for(const [i,p] of students.entries()){
+          const level=form.elements['level'+i], note=form.elements['note'+i].value;
+          if(!level.value&&note.trim()){level.focus();return toast('Choose a progress level for '+p.name+' or clear the observation.');}
+          add(p.id,'nursery',note,area,level.value);
+        }
+      }else if(tab==='evaluation'){
+        for(const [key] of notes)if(canNote(key))add(pupil.id,key,form.elements[key].value);
+      }
+      if(!changes.length){delete form.dataset.edited;return toast('No changes to save.');}
+      const clears=changes.filter(c=>!c.text&&!c.level).length;
+      if(clears&&!confirm('Clear '+clears+' saved nursery entries?'))return;
+      return changes;
+    }
+    function printCards(whole){
+      if(data.canPrint!==true){draw();return toast('Print access is unavailable. Check the class teacher assignment.');}
+      const chosen=(whole?students:[pupil]).filter(hasReport);
+      if(!chosen.length)return toast('There are no saved nursery reports to print.');
+      const school=config();
+      const separator='<div class="printfoot">'+esc(school.motto)+' · '+fmtDate(today())+'</div>'+
+        '<div class="printheader nr-page"><img src="'+CREST+'" width="78" height="78" alt=""><div><h2>'+esc(school.name)+'</h2><p>'+esc(school.location)+'</p>'+
+        '<p>'+esc([school.phone,school.email].filter(Boolean).join(' · '))+'</p></div></div><h1>'+title+'</h1>';
+      printDoc(title,chosen.map(report).join(separator));
+    }
+    async function sync(changes,print){
+      if(locked||!currentView()||enforceIdle())return;
+      const lockedInputs=Array.from(panel.querySelectorAll('select,textarea,button')).filter(el=>!el.disabled);
+      locked=true;
+      panel.setAttribute('aria-busy','true');
+      lockedInputs.forEach(el=>el.disabled=true);
+      const learner=pupil?.id;
+      try{
+        const response=await Cloud.schoolReports({...request,...(changes?{changes}:{}),...(print?{print:true}:{})});
+        if(!currentView())return;
+        read(response);
+        draw();
+        if(changes)toast(selected?'Nursery assessments saved.':'Nursery evaluation saved.');
+        if(print&&(print==='class'||learner===pupil?.id))printCards(print==='class');
+      }catch(error){
+        if(!currentView())return;
+        const msg=error.message||'Could not reach the school register.';
+        if(data)toast(msg);
+        else panel.innerHTML=section('Nursery records','<p class="pad" role="alert">'+esc(msg)+'</p>',refresh());
+      }finally{
+        locked=false;panel.removeAttribute('aria-busy');
+        lockedInputs.forEach(el=>el.disabled=false);
+      }
+    }
+    queueMicrotask(()=>{
+      panel=document.getElementById(id);
+      if(!currentView())return;
+      panel.oninput=e=>{if(e.target.form&&e.target.name)e.target.form.dataset.edited='1';};
+      panel.onchange=e=>{
+        if(!e.target.matches('[data-nursery-choice]'))return;
+        if(locked||!mayLeave()){e.target.value=selected?area:pupil.id;return;}
+        if(selected)s.nurseryArea=area=e.target.value;
+        else{s.nurseryId=e.target.value;pupil=students.find(p=>p.id===s.nurseryId);}
+        draw();
+      };
+      panel.onsubmit=e=>{
+        e.preventDefault();
+        if(!currentView()||locked)return;
+        const changes=collect(e.target);
+        if(changes)void sync(changes);
+      };
+      panel.onclick=e=>{
+        const key=e.target.closest('[data-nursery]')?.dataset.nursery;
+        if(key==='reload'&&mayLeave())void sync();
+        if(['print','class'].includes(key)&&data?.canPrint===true)void sync(null,key);
+      };
+      void sync();
+    });
+    return '<div id="'+id+'" class="nr-panel"><p class="panel pad" role="status">Loading nursery records…</p></div>';
   }
   function performancePage(){
     const per=period(), rules=ruleSet(per);
@@ -1362,7 +2153,7 @@ const study = (() => {
   function mayLeave(){
     return !document.querySelector('[data-study-form][data-edited]')||confirm('Leave this sheet and discard unsaved changes?');
   }
-  const formHandlers={target:saveTargets,daily:saveRegister,marks:saveMarks,plan:savePlan,slot:saveSlot,rules:saveRules,import:importMarks};
+  const formHandlers={midterm:saveMidterm,target:saveTargets,daily:saveRegister,marks:saveMarks,plan:savePlan,slot:saveSlot,rules:saveRules,import:importMarks};
   document.addEventListener('submit',async e=>{
     const f=e.target, method=f.dataset.studyForm;
     if(!Object.prototype.hasOwnProperty.call(formHandlers,method))return;
@@ -1375,14 +2166,14 @@ const study = (() => {
   document.addEventListener('input',e=>{
     const el=e.target;
     if(el.matches('input.st-mark'))liveMark(el);
-    const f=el.closest('[data-study-form="daily"],[data-study-form="marks"]');
+    const f=el.closest('[data-study-form="daily"],[data-study-form="marks"],[data-study-form="midterm"]');
     if(f)f.dataset.edited='1';
   });
   document.addEventListener('change',e=>{
     const el=e.target, key=el.dataset.studyFilter;
     if (key){
       if((key==='date'&&(!el.value||!el.validity.valid))||!mayLeave()){el.value=s[key]; return;}
-      s[key]=el.value;
+      studyFilterChanged(key,el.value);
       return render();
     }
     if(el.matches('.st-status'))updateRegister(el.form);
@@ -1410,7 +2201,23 @@ const study = (() => {
     const el=e.target.closest('[data-study]');
     if(!el)return;
     const {study:key,item:id,tab}=el.dataset;
-    if(key==='tab'&&mayLeave()){s[tab]=id;return render();}
+    if(key==='tab'&&s[tab]===id)return;
+    if(key==='tab'&&mayLeave()){
+      s[tab]=id;
+      if(tab==='academic'&&!analysisViews.includes(id))s.allStreams='';
+      render();
+      if(tab==='academic')$('.academicTools .active')?.focus({preventScroll:true});
+      return;
+    }
+    if(key==='study-class'&&s.academic==='classTeachers'&&leaders()&&availableClasses().some(c=>c.id===id)&&can('classes'))return editRecord('classes',id);
+    if(key==='open-checkin'&&route==='attendance'&&s.attendance==='daily'){
+      const {roll,classId,date}=s, account=user.id, version=scopeVersion;
+      return DeviceUI.share(roll,classId,date,async()=>{
+        await dispatch('sync');
+        if(route!=='attendance'||user?.id!==account||version===scopeVersion)return;
+        Object.assign(s,{roll,classId,date,attendance:'daily'});render();
+      });
+    }
     if(key==='mark'){
       const f=el.form;
       f.querySelectorAll('.st-status').forEach(n=>{if(!n.value)n.value='Present'});
@@ -1441,10 +2248,10 @@ const study = (() => {
     if(key==='reload-card')return fetchTeacherCard();
     if(key==='card')return printReport(s.studentId,period());
     if(!output)return;
-    if((key==='print'||key==='export')&&document.querySelector('[data-study-form][data-edited]')&&!confirm('This includes saved entries only. Continue?'))return;
+    if(['print','export','workbook'].includes(key)&&document.querySelector('[data-study-form][data-edited]')&&!confirm('This includes saved entries only. Continue?'))return;
     if(key==='workbook')return exportXlsx('Angeda-'+s.route+'-'+today(),output.rows);
     if(key==='export')return csv('Angeda-'+s.route+'-'+today()+'.csv',output.rows);
-    if(key==='print')return printDoc(output.title,`<h3>${esc(output.subtitle)}</h3>`+plainTable(output.rows));
+    if(key==='print')return printDoc(output.title,output.printBody||`<h3>${esc(output.subtitle)}</h3>`+plainTable(output.rows));
   });
   return {page,printReport,fetchTeacherCard,score:m=>result(m,ruleSet(m))?.score??null};
 })();
@@ -2811,7 +3618,7 @@ function render(){
  $('#app').className='';$('#app').innerHTML=shell();$('nav').scrollTop=hold;
  const p=routeParams;routeParams={};
  $('#view').innerHTML=route==='home'?(family()?portal():dashboard()):['academics','attendance','timetable'].includes(route)?studyPage(route,p):['finance','accounts','payroll'].includes(route)?financePage(route,p):route==='leadership'?leadership14():route==='reports'?reports():route==='settings'?settingsPage():recordsPage(route,p);
- if(route==='academics'&&user.role==='teacher'&&$('#teacherCard'))study.fetchTeacherCard();
+ if(route==='academics'&&$('#teacherCard'))study.fetchTeacherCard();
  if(route==='home'&&user.passwordOnly&&isAdmin()){
    $('#view').insertAdjacentHTML('afterbegin','<aside id="mfaReminder" class="panel pad bar between securityReminder"><div><strong>Protect your school account</strong><p class="small muted">Two-step verification is optional. You can turn it on anytime in Settings.</p></div>'+action('secure','Set up two-step verification','KeyRound','btn small')+'</aside>');
  }
@@ -3090,7 +3897,7 @@ function dashboard(){
  animateHome=false;
  return `<div class="stack landing${enter}">
  <header class="greet"><div><h1>${greeting}, ${esc(first)}</h1><div class="greetdate">${fmtDate(today(),{weekday:'long',day:'numeric',month:'long'})}${schoolMode()}</div></div>
- <div class="greetbuttons">${isAdmin()?action('audit','Activity log','History','mistbtn'):''}${next}</div></header>
+ <div class="greetbuttons">${DeviceUI.home('mistbtn')}${isAdmin()?action('audit','Activity log','History','mistbtn'):''}${next}</div></header>
  ${setup?'<div class="panel pad bar between"><div><h2>Set up your school</h2><p>Check the term and add classes before admitting students.</p></div>'+action('go:settings','School settings','Settings')+action('defaults','Add standard classes','Plus','btn primary')+'</div>':''}
  <div class="focal${sees('events')?'':' solo'}">${focusPanel(r)}${sees('events')?agenda():''}</div>
  ${numbers(pool,staff,fs)}${shortcuts(pool,r,fs,staff)}
@@ -3109,7 +3916,7 @@ const forms={
  conduct:['Student history','history entry','studentId|Student*|@students;date|Date*|date;type|Entry*|Award,Discipline,Transfer,Withdrawal,Graduation,Other;details|Details*|memo','studentId date type details','type studentId'],
  teachers:['Staff directory','staff member','name|Full name*;code|Staff ID*;role|Job title*|Teacher,Head Teacher,Deputy Head Teacher,Bursar,Nurse,Matron,Driver,Office staff,Storekeeper,Catering,Other;department|Department;entitlement|Annual leave allowance in calendar days|int;subject|Subject or specialism;phone|Phone number|tel;email|Email|email;date|Appointment date*|date;gender|Gender|Female,Male;contract|Contract|Permanent,Fixed term,Part time,Temporary;status|Employment*|Active,On leave,Inactive;qualifications|Qualifications;emergency|Next of kin and contact;photo|Photo|photo','name code role department subject phone status','role status subject department'],
  stafflogs:['Staff records','staff record','teacherId|Staff member*|@teachers;date|Start date*|date;end|End date|date;type|Record type*|Leave,Contract,Appraisal,Discipline,Training;status|Status*|Pending,Approved,Declined,Complete;details|Details*|memo','teacherId type date end status','type status'],
- classes:['Classes','class','name|Class name*;teacherId|Class teacher|@teachers;capacity|Number of places*|int;subjects|Subjects separated by commas*|memo','name teacherId students capacity subjects','teacherId'],
+ classes:['Classes','class','name|Class name*;levelName|Class level;stream|Stream;teacherId|Class teacher|@teachers;capacity|Number of places*|int;subjects|Subjects separated by commas*|memo','name levelName stream teacherId students capacity subjects','teacherId'],
  events:['Events','event','title|Event name*;date|Event date*|date;time|Start time|time;location|Venue;type|Event type|Meeting,Sports,Academic,Club,Other;audience|Audience*|Everyone,Staff,Teachers,Parents,Students,Families;classId|Class|@classes;details|Notes|memo','title date time location audience classId type','type audience classId'],
  notices:['Noticeboard','notice','title|Subject*;date|Date*|date;audience|Audience*|Everyone,Staff,Families;details|Announcement*|memo','title audience date details','audience'],
  messages:['Family inbox','message','studentId|Student*|@students;details|Message*|memo','studentId from date details','studentId'],
@@ -3579,7 +4386,7 @@ async function preparePortrait(file,documentScan=false){
 
 function inputFields(k,r){
  if(k==='events')return eventInputs(r);
- return (k==='admissions'&&r.online===true?'<p class="full explain">Online application. Confirm the family details and enter protected school file references. Mark the check as Verified or Not required only after review. Save and reopen the application to admit.</p>':'')+fieldList(k).map(([f,l,t,req])=>{
+ return (k==='classes'?'<p class="full explain">Use a unique class name such as Primary 5 East. To compare streams, give each the same class level, such as Primary 5, and a different stream name, such as East or West. Otherwise leave both fields blank.</p>':'')+(k==='admissions'&&r.online===true?'<p class="full explain">Online application. Confirm the family details and enter protected school file references. Mark the check as Verified or Not required only after review. Save and reopen the application to admit.</p>':'')+fieldList(k).map(([f,l,t,req])=>{
   const val=r[f]??(f==='date'?today():''),attr='name="'+f+'" '+(req?'required ':'');
   let html;
   if(t.startsWith('@')||t.includes(',')){
@@ -3591,7 +4398,7 @@ function inputFields(k,r){
   else if(t==='photo')return '<div class="full stack"><label>Photo<input type="file" name="photo" accept="image/jpeg,image/png,image/webp" aria-describedby="photoSize"></label>'+
    '<span id="photoSize" class="muted small">JPG, WebP or PNG up to 8 MB. New photos are resized on this device to 32 KB or less.</span>'+
    (hasPortrait(k,r)?'<div class="bar">'+portraitSlot(k,r)+'<label><input name="clearPhoto" type="checkbox">Remove photo</label></div>':'')+'</div>';
-  else html='<input '+attr+' type="'+(t==='year'||t==='int'?'number':t)+'" value="'+esc(val)+'" '+(t==='int'?'min="'+(['minimum','amount','quantity','entitlement','extra','used','discarded'].includes(f)?0:1)+'" max="99999999999" step="1"':t==='year'?'min="2000" max="2100"':f==='dob'||(f==='date'&&['students','admissions','teachers'].includes(k))?'max="'+today()+'"':'maxlength="180"')+'>';
+  else html='<input '+attr+' type="'+(t==='year'||t==='int'?'number':t)+'" value="'+esc(val)+'" '+(t==='int'?'min="'+(['minimum','amount','quantity','entitlement','extra','used','discarded'].includes(f)?0:1)+'" max="99999999999" step="1"':t==='year'?'min="2000" max="2100"':f==='levelName'?'maxlength="90"':f==='stream'?'maxlength="60"':f==='dob'||(f==='date'&&['students','admissions','teachers'].includes(k))?'max="'+today()+'"':'maxlength="180"')+'>';
   return '<label '+(t==='memo'?'class="full"':'')+'><span>'+esc(l)+(req?' <em>*</em>':'')+'</span>'+html+'</label>'
  }).join('')
 }
@@ -3668,6 +4475,8 @@ function validateRecord(k,r){
   if(r.status==='Active'&&others.filter(s=>s.status==='Active'&&s.classId===r.classId).length>=byId('classes',r.classId).capacity)throw Error('This class is full. Choose another class or increase its capacity.');
   if((r.status!=='Active'||r.category!=='Boarding')&&db.boarding.some(x=>x.studentId===r.id&&x.status==='In residence'))throw Error('Check the student out of boarding first.');
  }
+ if(k==='classes'&&r.stream&&!r.levelName)throw Error('Add a shared class level to group this stream.');
+ if(k==='classes'&&r.stream&&others.some(c=>sampleRow(c)===sampleRow(r)&&same(c.levelName,r.levelName)&&same(c.stream,r.stream)))throw Error('This class level already has a stream with that name.');
  if(k==='classes'&&(!r.subjects||r.capacity<valueOf(k,r,'students')))throw Error('Include subjects and enough places for current enrolment.');
  if(k==='stafflogs'&&r.end&&r.end<r.date)throw Error('The end date is earlier than the start date.');
  if(k==='boarding'&&r.status==='In residence'){
@@ -3759,7 +4568,7 @@ function viewRecord(k,id,checked=false){
  $('#dialog [data-act="printrow"]').onclick=()=>printDoc(forms[k][0],details(true))
 }
 function portal(){
- return pageHead('My school',user.role==='learner'?'Your classes, assignments and reports.':'Attendance, term reports and updates for your family.')+'<div class="stack">'+(sees('events')?eventPanel():'')+db.students.map(s=>{
+ return pageHead('My school',user.role==='learner'?'Your classes, assignments and reports.':'Attendance, term reports and updates for your family.',DeviceUI.home())+'<div class="stack">'+(sees('events')?eventPanel():'')+db.students.map(s=>{
   const at=db.attendance.filter(x=>x.studentId===s.id&&validTerm(x)).sort((a,b)=>b.date.localeCompare(a.date));
   const topics=db.lessons.filter(r=>r.type==='Assignment'&&r.classId===s.classId&&validTerm(r));
   return '<div class="panel pad stack"><div class="bar">'+avatar(s)+'<h2>'+esc(s.name)+'</h2>'+badge(classNameOf(s.classId),'blue')+'</div><div class="bar">'+action('report:'+s.id,'Report card','BookOpen','btn primary')+(sees('invoices')?action('statement:'+s.id,'Fee statement','Wallet'):'')+(can('messages')?action('message:'+s.id,'Contact school','Mail'):'')+'</div><h3>Recent attendance</h3><div class="bar">'+(at.slice(0,6).map(r=>'<span class="small">'+fmtDate(r.date)+' '+statusTag(r.status)+'</span>').join('')||'No register for this term yet.')+'</div><h3>Assignments</h3>'+(topics.map(r=>'<p><b>'+esc(r.subject)+' · '+esc(r.topic)+'</b><br>'+esc(r.details)+' · '+fmtDate(r.date)+'</p>').join('')||'No assignments available.')+familyPlan(s)+'</div>'
@@ -4122,7 +4931,7 @@ function settingsPage(){
  const s=config();
  return pageHead('Settings','School profile, access and data management.')+`<div class="grid2"><div class="panel pad stack"><div class="bar">${chip('School')}<h2>School profile</h2></div>${facts([['School',s.name],['Motto',s.motto],['Location',s.location],['Online admissions',s.intake||'Open'],['Academic period',s.term+' · '+s.year],['Email',s.email],['Phone',s.phone]])}${can('settings')?'<div class="bar">'+action('edit:settings:'+s.id,'Edit school profile','Pencil')+'</div>':''}</div>
  <div class="panel pad stack"><div class="bar">${chip('Cloud','green')}<h2>School account</h2></div><p class="explain">Signed in as ${esc(user.email)}. Refresh records to load the latest changes from Supabase. Your session ends after 20 minutes of inactivity.</p>
- <div class="bar">${action('sync','Refresh records','RefreshCw','btn primary')+action('password','Change password','KeyRound')+action('secure','Two-step verification','KeyRound')}${isAdmin()?action('members','Manage access','UsersRound')+action('audit','Activity log','History'):''}${canManageSamples()?action('samples','Sample accounts','GraduationCap'):''}</div></div>
+ <div class="bar">${action('sync','Refresh records','RefreshCw','btn primary')+action('password','Change password','KeyRound')+action('secure','Two-step verification','KeyRound')+DeviceUI.settings()}${isAdmin()?action('members','Manage access','UsersRound')+action('audit','Activity log','History'):''}${canManageSamples()?action('samples','Sample accounts','GraduationCap'):''}</div></div>
  ${sees('notices')?'<section class="panel pad stack" id="phoneSettings">'+PhoneAlerts.controls()+'</section>':''}
  ${isAdmin()?'<div class="panel pad stack"><div class="bar">'+chip('DatabaseBackup','purple')+'<h2>Data management</h2></div><p class="explain">The JSON export contains confidential school records and excludes samples. Store it on an encrypted school device. The project owner manages database recovery in Supabase.</p><div class="bar">'+action('backup','Export records','Download')+'</div></div>':''}
  <div class="panel pad stack"><div class="bar">${chip('MonitorSmartphone','amber')}<h2>Using the app</h2></div><p class="explain">Use the search box or Ctrl K to find a student, class or member of staff. Print a report and choose Save as PDF to keep a copy. Sign out before you leave a shared device.</p><div class="bar">${policyLinks()}</div><div class="bar">${action('install','Install app','Download')}${action('logout','Sign out','LogOut')}</div></div></div>`
@@ -4137,6 +4946,7 @@ async function backup(){
    const records=await Cloud.exportSchool();
    if(user!==who||!isAdmin())return;
    const data=records?assemble(records):Object.fromEntries(kinds.map(k=>[k,db[k].filter(r=>!sampleRow(r))]));
+   if(Array.isArray(records?.progress))data.progress=records.progress;
    const out={schema:'angeda-3',mode,at:new Date().toISOString(),data};
    download('Angeda-'+mode+'-'+today()+'.json',JSON.stringify(out),'application/json');
    toast('School export ready.');
@@ -4821,6 +5631,148 @@ async function memberPanel() {
   };
   return send('list');
 }
+
+// Passkey prompts stay in the browser. Only the verified school attendance result enters the register.
+const DeviceUI=(()=>{
+  const supported=()=>window.isSecureContext&&!!window.PublicKeyCredential&&
+    typeof navigator.credentials?.get==='function'&&typeof navigator.credentials?.create==='function';
+  const member=()=>mode==='cloud'&&user&&!user.isSample;
+  const eligible=()=>member()&&user.role!=='parent';
+  const home=(cls='btn')=>eligible()&&supported()?action('device-in','Check in','CalendarCheck',cls):'';
+  const settings=()=>member()?action('devices','Passkeys','KeyRound'):'';
+  const login=()=>supported()?'<button type="submit" class="btn" id="pass-login" formnovalidate>'+icon('KeyRound',18)+'Sign in with a passkey</button>':'';
+  const available=(kind,cls,date)=>eligible()&&can(kind)&&date===today()&&
+    (kind==='staffattendance'||(kind==='attendance'&&!!byId('classes',cls)&&!sampleRow(byId('classes',cls))));
+  const alertText='<p data-device-error role="alert" class="loginMessage pad" hidden></p>';
+  function screen(title,body){
+    const owner=user;
+    modal(title,'<div id="devicePanel" class="stack">'+body+'</div>');
+    const box=$('#devicePanel');
+    const active=()=>owner===user&&box.isConnected&&$('#dialog').open;
+    async function task(work){
+      if(!active()||box.getAttribute('aria-busy')==='true'||enforceIdle())return;
+      const inputs=Array.from(box.querySelectorAll('button,input')).filter(el=>!el.disabled);
+      inputs.forEach(el=>el.disabled=true);
+      box.setAttribute('aria-busy','true');
+      try{await work();}
+      catch(e){
+        if(!active())return;
+        const msg=e?.name==='NotAllowedError'?'Verification was cancelled or timed out. Try again.':e?.message||'Could not complete the request. Try again.';
+        const error=box.querySelector('[data-device-error]');
+        if(error){error.textContent=msg;error.hidden=false;}else toast(msg);
+      }finally{
+        inputs.forEach(el=>el.disabled=false);
+        box.removeAttribute('aria-busy');
+      }
+    }
+    return {box,active,task};
+  }
+  async function manage(){
+    if(!member())return;
+    const {box,active,task}=screen('Passkeys','');
+    const load=async()=>{
+      box.innerHTML='<p role="status">Loading your passkeys…</p>'+alertText;
+      let list;
+      try{list=await Cloud.device('list');if(!Array.isArray(list?.keys))throw Error('Unable to read your passkeys.');}
+      catch(e){if(active())box.innerHTML='<p>Could not load passkeys.</p>'+alertText+action('devices','Retry','RefreshCw','btn small');throw e;}
+      if(!active())return;
+      const keys=list.keys;
+      const records=keys.map((k,i)=>'<div class="deviceRow"><div><strong>'+esc(k.label||'Passkey')+'</strong>'+
+        '<div class="muted small">Added '+esc(fmtDate(isoDay(new Date(k.created))))+'</div></div>'+
+        '<button type="button" class="btn small danger" data-remove-key="'+i+'" aria-label="Remove '+esc(k.label||'passkey')+'">Remove</button></div>').join('');
+      const add=!supported()?'<p class="st-note">To add a passkey, open the portal in a compatible browser over HTTPS on your personal device.</p>':
+        '<form id="newDeviceKey" class="stack"><div><h3>Add a passkey</h3><p class="muted small">Sign in with your password and return here within 10 minutes. Use a private device that only you can unlock.</p></div>'+
+        '<label>Passkey name<input type="text" name="label" placeholder="My phone" maxlength="40" required autocomplete="off"></label>'+
+        '<label class="deviceConsent"><input type="checkbox" required name="privateDevice"><span>I want to use a passkey on my personal device.</span></label>'+
+        '<button type="submit" class="btn primary">'+icon('KeyRound',17)+'Add passkey</button></form>';
+      box.innerHTML='<p class="explain">Your device checks your face, fingerprint or screen lock. The school never receives a face scan, fingerprint or device PIN.</p>'+
+        (records?'<div>'+records+'</div>':'<p class="muted small">No passkeys registered yet.</p>')+
+        (keys.length?home():'')+alertText+add;
+      const form=box.querySelector('form');
+      if(form)form.onsubmit=e=>{
+        e.preventDefault();
+        const label=form.elements.label.value.trim();
+        if(!label||!form.elements.privateDevice.checked)return toast('Name your passkey and confirm this is your personal device.');
+        void task(async()=>{
+          await Cloud.device('register',{label});
+          if(!active())return;
+          toast('Passkey added.');
+          await load();
+        });
+      };
+      for(const btn of box.querySelectorAll('[data-remove-key]'))btn.onclick=()=>{
+        const key=keys[Number(btn.dataset.removeKey)];
+        if(!key||!confirm('Remove “'+key.label+'” from your school account? You can still sign in with your password. You may also want to delete the saved passkey from your device.'))return;
+        void task(async()=>{
+          await Cloud.device('remove',{id:key.id});
+          if(!active())return;
+          toast('Passkey removed.');
+          await load();
+        });
+      };
+    };
+    await task(load);
+  }
+  function checkIn(){
+    if(!eligible()||!supported())return;
+    const kind=user.role==='learner'?'attendance':'staffattendance';
+    const {box,active,task}=screen('Check in','<form class="stack" id="deviceEntry">'+
+      '<p>Use your own registered passkey. '+(kind==='attendance'?'Enter the code your teacher shows in class.':'Ask another authorised staff member to open check-in on the staff register and show you the code.')+'</p>'+
+      '<label>8-character attendance code<input name="code" class="deviceCode" type="text" autocapitalize="characters" spellcheck="false" autocomplete="off" required></label>'+
+      alertText+'<button class="btn primary" type="submit">'+icon('UserCheck',18)+'Check in with a passkey</button></form>'+
+      '<div class="bar between"><span class="small muted">No passkey yet?</span>'+action('devices','Manage passkeys','KeyRound','btn small')+'</div>'+
+      '<p class="small muted">If you cannot use a passkey, ask the person taking attendance to mark the register.</p>');
+    const form=box.querySelector('form'), error=box.querySelector('[data-device-error]');
+    form.elements.code.focus();
+    form.onsubmit=e=>{
+      e.preventDefault();
+      const code=form.elements.code.value.toUpperCase().replace(/[\s-]/g,'');
+      if(!/^[A-F0-9]{8}$/.test(code)){error.textContent='Use the eight characters shown on the register. Codes use A to F and 0 to 9.';error.hidden=false;return;}
+      error.hidden=true;
+      void task(async()=>{
+        const saved=await Cloud.device('checkin',{code});
+        if(!active())return;
+        if(saved?.status!=='Present'||saved.kind!==kind||!saved.date)throw Error('Unable to confirm check-in. Ask the register holder to check your attendance.');
+        box.innerHTML='<div class="bar">'+chip('Check','green')+'<div><h3>Marked present</h3><p>'+esc(fmtDate(saved.date))+' · '+(kind==='attendance'?'Class register':'Staff register')+'</p></div></div>'+
+          '<p class="small muted">Refresh school records to see the latest attendance.</p><div class="bar">'+action('close','Done')+action('device-refresh','Refresh records','RefreshCw','btn primary')+'</div>';
+      });
+    };
+  }
+  async function share(kind,cls,date,refresh){
+    if(!available(kind,cls,date))return toast('Select today’s school register to open check-in.');
+    if($('#view [data-study-form][data-edited]'))return toast('Save your attendance changes before opening check-in.');
+    const classId=kind==='attendance'?cls:'';
+    const title=classId?byId('classes',classId).name:'Staff register';
+    const {box,active,task}=screen('Open check-in','<p role="status">Opening check-in…</p>'+alertText);
+    await task(async()=>{
+      let opened;
+      try{
+        opened=await Cloud.secure('open-checkin',{kind,classId});
+        if(!Number.isFinite(Date.parse(opened?.expires))||!/^[A-Z0-9]{8}$/i.test(opened?.code||''))throw Error('Unable to confirm the code. Close and try again.');
+      }catch(e){if(active())box.querySelector('[role=status]').textContent='Check-in could not be opened.';throw e;}
+      if(!active())return;
+      const expires=Date.parse(opened.expires);
+      box.innerHTML='<div class="deviceShare"><h3>'+esc(title)+'</h3><strong class="deviceToken">'+esc(opened.code)+'</strong><span role="timer"></span></div>'+
+        '<p>Show this code only to people in the room. They can select <strong>Check in</strong> on Home and verify with a passkey. The code lasts five minutes.</p>'+
+        '<p class="small muted">Refresh the register, confirm who is present and mark anyone without a personal device manually.</p>'+
+        '<div class="bar">'+action('close','Close')+'<button class="btn primary" type="button" data-device-refresh>'+icon('RefreshCw',16)+'Refresh register</button></div>';
+      const tick=()=>{
+        if(!active())return;
+        const seconds=Math.max(0,Math.ceil((expires-Date.now())/1000));
+        box.querySelector('[role=timer]').textContent=seconds?'Expires in '+Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0'):'Code expired';
+        if(seconds)setTimeout(tick,1000);else box.querySelector('.deviceToken').hidden=true;
+      };
+      tick();
+      box.querySelector('[data-device-refresh]').onclick=()=>{
+        if(!active()||enforceIdle())return;
+        closeModal();
+        refresh().catch(e=>toast(e.message));
+      };
+    });
+  }
+  return {login,settings,home,available,manage,checkIn,share};
+})();
+
 function policyLinks(){return '<span class="policyLinks">'+action('privacy','Privacy Policy','','gtext')+'<i></i>'+action('cookies','Cookie Policy','','gtext')+'</span>'}
 function policy(which){
  const privacy=which==='privacy';
@@ -4835,6 +5787,9 @@ function policy(which){
  <p>After checking a member’s identity, an administrator can issue a new password. The administrator sees it once for private handover. Existing passwords cannot be retrieved. You can change yours in Settings. An administrator reset ends prior school sessions and disconnects alerts on your devices. Two-step verification stays in place.</p>
  <p>If you turn on phone alerts, Supabase links your account to this browser’s delivery address and subscription keys. The phone or browser provider relays a general alert and may hold it for up to three days if you are offline. Open the app and sign in to read the notice. The lock screen never includes the notice text or pupil records.</p>
  <p>Use a personal device. To disconnect it, turn off alerts in Settings or sign out manually while online. Closing the app and automatic timeouts leave alerts on. A notice already sent may still arrive. Tell the school if you lose your device.</p>
+ <h3>Optional passkeys and attendance</h3>
+ <p>Use passkeys only on a personal device. Your device may check your face, fingerprint or PIN. The school receives a public credential and verification result. It stores the credential identifier, public key, name and registration details. The school does not receive your fingerprint, facial scan or PIN.</p>
+ <p>For attendance, a registered passkey and a short-lived register code confirm a check-in. The school records your attendance and keeps the activity in its history. A check-in alone cannot prove physical presence. Staff can also mark attendance manually. You can remove a passkey under Settings and continue using your password.</p>
  <h3>Admission enquiries</h3><p>Guardians can apply without a school account. We keep application details for review, log uploads and access to private scans, and use a temporary masked network identifier to limit repeated applications. Contact the school to correct an application, ask about retention or request deletion. No applicant receives a sign-in or pupil record automatically.</p>
  <h3>Children and sensitive information</h3>
  <p>We receive information from pupils, guardians and authorised school staff. Adults should explain this notice to children in age-appropriate language. The school must identify the lawful reason for each use, obtain parental or guardian permission where required and limit sensitive details to what is necessary. Contact us about optional information or withdrawal of consent. Missing essential details may prevent enrolment, safe care or access to a service.</p>
@@ -4856,7 +5811,7 @@ function policy(which){
  <p>The browser may cache app files such as fonts, school photos and icons. The hosted version uses a service worker for updates and optional notifications. If you allow phone alerts, your browser keeps a push subscription on this device. Turn alerts off in Settings or withdraw permission in your browser or phone settings. It does not cache database or sign-in responses. A brief sign-out notice may be kept in tab storage until the next page load. Older versions may have left local data on this device.</p>
  <h3>Manage storage</h3>
  <p>Sign out, then use your browser’s site settings to clear cookies, cache and site data. This may remove access preferences and require a new sign-in. It leaves school records in Supabase. Downloaded files, browser autofill and saved passwords are managed separately on the device.</p>`;
- modal(privacy?'Privacy Policy':'Cookie Policy',`<article class="notice"><p class="noticeDate">Updated 29 December 2026</p>${body}${contact}<div class="bar between">${action(privacy?'cookies':'privacy',privacy?'Cookie Policy':'Privacy Policy','','gtext')}${action('close','Close','','btn primary')}</div></article>`,true);
+ modal(privacy?'Privacy Policy':'Cookie Policy',`<article class="notice"><p class="noticeDate">Updated 30 December 2026</p>${body}${contact}<div class="bar between">${action(privacy?'cookies':'privacy',privacy?'Cookie Policy':'Privacy Policy','','gtext')}${action('close','Close','','btn primary')}</div></article>`,true);
 }
 
 let installPrompt;
@@ -4890,6 +5845,7 @@ function loginScreen(message=''){
  <div>${icon('KeyRound',18)}<input type="password" id="account-password" name="password" required autocomplete="current-password" minlength="6" placeholder="Enter your password">${action('reveal','','Eye','expose','aria-label="Show password" aria-pressed="false"')}</div></div>
  <p class="loginMessage" role="alert" hidden></p>
  <button type="submit" class="enter">Sign in${icon('LogIn',19)}</button>
+ ${DeviceUI.login()}
  </form>
  <div class="apply14">New family? ${action('apply14','Apply for admission','GraduationCap','gtext')}</div>
  </section>
@@ -4930,7 +5886,7 @@ document.addEventListener('submit',async e=>{
  submit.disabled=true;msg.hidden=true;
  f.querySelectorAll('button').forEach(b=>b.disabled=true);submit.setAttribute('aria-busy','true');
  try{
-  const pkg=await Cloud.connect(url,key,f.email.value,f.password.value);
+  const pkg=await Cloud.connect(url,key,f.email.value,f.password.value,e.submitter?.id==='pass-login');
   if(!f.isConnected){await Cloud.logout();return}
   closeModal();listView={};startCloud(pkg);PhoneAlerts.onLogin()
  }catch(e){err(e.message)}finally{submit.removeAttribute('aria-busy');f.querySelectorAll('button').forEach(b=>b.disabled=false)}
@@ -5004,6 +5960,7 @@ async function dispatch(code){
  case 'loginhelp':modal('Sign-in help',`<div class="notice stack">
  <h3>Signing in</h3><p>Students must enter the student ID on their school record and their password. Email and phone sign-in are unavailable for students.</p><p>Parents and staff use their school ID, registered phone number or existing email with their password. Ugandan mobile numbers can start with 07 or +2567. Ask the school office for your ID or to update a phone number.</p>
  <div>${action('probe','Check connection','Cloud')}<p id="connectionStatus" role="status"></p></div>
+ <h3>How do I use my face or fingerprint?</h3><p>Sign in with your password on your own device. Within ten minutes, open Settings, then Passkeys. Add a passkey and follow the device prompt. Next time choose Sign in with a passkey. Your device may also accept a screen lock. Never register on a shared school computer.</p>
  <h3>Do I need an authenticator?</h3><p>Two-step verification is optional unless you have enabled it or the school requires it for your individual account. To turn it on or off, choose Settings → Two-step verification. Turning it off requires a fresh code. Enter the long setup key in your authenticator app. Enter the six-digit code from that app here.</p>
  <h3>Forgot your password or lost your authenticator?</h3><p>After verifying your identity, the school administrator can reset a forgotten password. This leaves two-step verification in place. Contact the school office in Nakawuka for help with an authenticator. To change your own password, sign in and open Settings → Change password. Never share a password, setup key or verification code.</p>
  <h3>Missing a class or student?</h3><p>Ask the administrator to verify your role and any class or pupil links under Settings → Manage access.</p>
@@ -5048,6 +6005,9 @@ async function dispatch(code){
   catch(e){body.textContent='Connection check failed. '+e.message}
   finally{btn.disabled=false}break
  }
+ case 'devices':await DeviceUI.manage();break;
+ case 'device-in':DeviceUI.checkIn();break;
+ case 'device-refresh':closeModal();await dispatch('sync');break;
  case 'password':changePassword();break;
  case 'sync':{if(busy||mode!=='cloud')break;const who=user,keep=route,before=loadedRows,version=scopeVersion;toast('Refreshing records…');const pkg=await Cloud.load();if(who!==user||busy||removingSamples||version!==scopeVersion||before!==loadedRows||keep!==route||$('#dialog').open)return;listView={};startCloud(pkg);go(keep);toast('School records refreshed');break}
  }

@@ -69,6 +69,22 @@ For class teacher printing, use one active teaching record in **Teachers & staff
 
 **Academics → Report cards** opens the selected pupil’s full card. Teachers can see cards for pupils in their assigned classes. Only the assigned class teacher gets the teacher print action, which checks the assignment again. Existing school leadership and family permissions still apply. The school crest appears behind printed documents. Use A4 and hide sample records before printing official documents.
 
+### Using Academics
+
+- **Marks → Enter marks** uses the current school term. Choose a class, stream, subject and set. Search by name or ID. Switching the set or search keeps edits in the sheet. Select **Save marks** to save all edited learners. Leave missing marks blank. A zero counts as a score.
+- **Marks → View marks**, **Missing marks** and **Subject marksheet** show saved scores and gaps. Select a period, individual assessment, midterm result or weighted result. Use **Performance** to compare subject means, grades, streams, divisions and trends. The historic view shows learners with saved results. Teacher analysis covers assigned subjects.
+- Use **Classes** or **Teaching → Class teachers** to assign a teacher and group streams. For example, give Primary 5 East and Primary 5 West the same class level of Primary 5 and separate stream names. Class names remain unique. Use **All streams** for comparisons.
+- In **Grading rules**, set the term's continuous assessment (CA) types before teachers enter scores. Each score is out of 100. The first real CA entry locks the set names. In **Marks → Considered sets**, choose the sets to average equally at midterm. End-of-term scores use the school CA and exam weights. Division analysis applies only to four complete subjects. The administrator or director must enter four increasing maximum aggregates and an approval reference to enable it. Ranking stays separate.
+- Under **Report cards**, choose **End of term**, **Midterm** or **Report comments**. Class teachers and leaders can record comments. The headteacher, administrator or director can enter the headteacher comment. Choose **Dates** to add term dates for the current session. Print one learner or a class after reviewing the results.
+- Under **Nursery**, choose **Assessment** to record observations by learning area, **Evaluation** to enter overall comments or **Nursery reports** to print. Define the learning areas in each class's subjects and assign these to teachers. The descriptive levels are Emerging, Developing, Secure and Extending. Unassessed areas can remain blank. These levels do not affect primary grades or ranks.
+
+### Personal passkeys and attendance
+
+1. Use only a private device and a personal school account. Within ten minutes of signing in with a password, choose **Settings → Passkeys**. Name the passkey, confirm that the device is private and follow the device prompt. Keep your password for recovery. Remove lost passkeys under **Settings → Passkeys**. Sample accounts cannot enrol.
+2. Choose **Sign in with a passkey** in a compatible browser. The device or passkey provider verifies a face, fingerprint or screen lock. The school service stores the public credential, its name and usage information. It receives no face or fingerprint scan. An enabled authenticator still applies. Passkeys are specific to the site address.
+3. On today's class or staff register, select **Open check-in**. Show the eight-character code only in the room. Each learner or staff member signs in on their own device, chooses **Check in** on Home and verifies their own passkey. The code expires in five minutes. Opening a new code replaces the previous one. A different authorised staff member must open the register for your own check-in. Staff need one active staff record matching the verified account email.
+4. Refresh the register and check physical attendance. The code and passkey verify the account, not physical presence. Existing marks are preserved. Record late arrivals, corrections and attendance for people without devices manually. Never pass a shared fingerprint scanner around a class for passkey registration.
+
 ## School review and approval
 
 Public applications are available from **Apply for admission**. In the school profile, set **Online admissions** to **Paused** to stop intake. Review guardian details, supporting documents and class placement in **Students → Applications** before admitting a pupil. A submission creates a pending application only. The form shows the names of real classes. Check that these names do not contain personal information. Keep real submissions on an approved production origin.
@@ -108,6 +124,9 @@ node tools/refresh-assets.cjs
 node --check docs/app.js
 node --check docs/sw.js
 node tools/check-signin.cjs
+node tools/check-passkeys.cjs
+node tools/check-exams.cjs
+node tools/check-reports.cjs
 node tools/check-pages.cjs docs
 ```
 

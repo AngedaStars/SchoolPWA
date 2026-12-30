@@ -22,3 +22,5 @@
 !/docs/front.webp
 !/docs/courtyard.webp
 !/docs/licenses.txt
+
+!/tools/check-*.cjs
