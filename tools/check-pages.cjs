@@ -5,7 +5,7 @@ const { createHash } = require('node:crypto');
 assert(process.argv[2], 'Usage: node check-pages.cjs <web-root>');
 const root = path.resolve(process.argv[2]);
 const files = new Map();
-const required = 'index.html app.js app.css app.webmanifest sw.js icon-192.png icon-512.png apple-touch-icon.png maskable.png front.webp courtyard.webp Inter.woff2 licenses.txt'.split(' ');
+const required = 'index.html app.js modules.js app.css app.webmanifest sw.js icon-192.png icon-512.png apple-touch-icon.png maskable.png front.webp front-small.webp courtyard.webp Inter.woff2 licenses.txt'.split(' ');
 const safe = new Set([...required, '.nojekyll','_headers']);
 const names = new Set();
 for (const f of fs.readdirSync(root, {withFileTypes:true})) {
@@ -43,8 +43,12 @@ for (const dir of ['/', '/SchoolPWA/', '/Angeda-Stars/', '/schools/Angeda-Stars/
     return {name, url:u};
   }
   for(const tag of assets){
+    if(attr(tag,'rel')==='preconnect'){
+      assert.equal(attr(tag,'href'),js.match(/const SCHOOL_PROJECT=\{"url":"([^"]+)"/)[1]);
+      continue;
+    }
     const {name}=resolve(attr(tag,'src')||attr(tag,'href'));
-    if (name==='app.css'||name==='app.js'){
+    if (name==='app.css'||name==='app.js'||name==='modules.js'){
       const hash='sha256-'+createHash('sha256').update(files.get(name)).digest('base64');
       assert.equal(attr(tag,'integrity'),hash,'SRI mismatch: '+name);
     }
@@ -71,19 +75,29 @@ for (const dir of ['/', '/SchoolPWA/', '/Angeda-Stars/', '/schools/Angeda-Stars/
   console.log('PASS '+dir+' including '+seen.size+' assets, case, integrity, manifest, identity and worker scope');
 }
 console.log('PASS deployable file set and private content checks');
-for(const name of ['app.css','app.js']){
+for(const name of ['app.css','app.js','modules.js']){
   const version=createHash('sha256').update(files.get(name)).digest('hex').slice(0,14);
   assert(html.includes(name+'?v='+version+'"'),'Stale version for '+name+'. Run node tools/refresh-assets.cjs');
 }
 assert(!/\/auth\/v1\/signup|activate (?:your )?account|data-register|Cloud\.register\(/i.test(js+html),'Public registration must be absent');
 assert(js.includes('autocomplete="current-password"'),'Password input is missing');
-const frontVersion=createHash('sha256').update(files.get('front.webp')).digest('hex').slice(0,12);
-assert(css.includes('front.webp?v='+frontVersion+'"'),'Stale school photo version. Run node tools/refresh-assets.cjs');
+const versioned=[];
+for(const file of ['front.webp','front-small.webp','courtyard.webp','Inter.woff2']){
+  const url=file+'?v='+createHash('sha256').update(files.get(file)).digest('hex').slice(0,12);
+  assert(css.includes('"'+url+'"'),'Stale '+file+'. Run node tools/refresh-assets.cjs');
+  versioned.push(url);
+}
+versioned.push(...[...html.matchAll(/(?:href|src)="([\w.-]+\?v=[0-9a-f]+)"/g)].map(m=>m[1]));
+assert.deepEqual(JSON.parse(String(files.get('sw.js')).match(/^const staticFiles=(.*);$/m)[1]),versioned.sort());
+assert.match(html,/<link rel="school-module" href="modules\.js\?v=/);
+assert(!html.includes('src="modules.js'),'Workspace must be requested only at sign-in.');
+assert(!js.includes('const study ='),'Keep academic code out of initial script.');
+assert(files.get('app.js').length<150000,'Watch the sign-in download size.');
 assert(html.includes("form-action 'none'"),'The form security policy is missing');
 const service=js.match(/const SCHOOL_PROJECT=\{"url":"([^"]+)","key":"sb_publishable_[A-Za-z0-9_-]+"\}/);
 assert(service&&/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(service[1]),'Review the school project URL and publishable key');
 const origins = new Set([service[1],'https://pdpo.go.ug','http://www.w3.org','http://schemas.openxmlformats.org']);
-for(const name of ['app.js','app.css','index.html','sw.js','app.webmanifest','_headers']){
+for(const name of ['app.js','modules.js','app.css','index.html','sw.js','app.webmanifest','_headers']){
   const source=String(files.get(name)||'');
   for(const [match] of source.matchAll(/https?:\/\/[a-z0-9.\-]+(?::[0-9]+)?/gi))
     assert(origins.has(match),'Review external address in '+name);

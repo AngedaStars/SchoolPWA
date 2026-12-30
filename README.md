@@ -72,10 +72,11 @@ For class teacher printing, use one active teaching record in **Teachers & staff
 ### Using Academics
 
 - **Marks → Enter marks** uses the current school term. Choose a class, stream, subject and set. Search by name or ID. Switching the set or search keeps edits in the sheet. Select **Save marks** to save all edited learners. Leave missing marks blank. A zero counts as a score.
-- **Marks → View marks**, **Missing marks** and **Subject marksheet** show saved scores and gaps. Select a period, individual assessment, midterm result or weighted result. Use **Performance** to compare subject means, grades, streams, divisions and trends. The historic view shows learners with saved results. Teacher analysis covers assigned subjects.
+- **Marks → View marks**, **Missing marks** and **Subject marksheet** show saved scores and gaps. Select a period, individual assessment, midterm average or final average. Use **Performance** to compare subject means, grades, streams, divisions and trends. The historic view shows learners with saved results. Teacher analysis covers assigned subjects.
 - Use **Classes** or **Teaching → Class teachers** to assign a teacher and group streams. For example, give Primary 5 East and Primary 5 West the same class level of Primary 5 and separate stream names. Class names remain unique. Use **All streams** for comparisons.
-- In **Grading rules**, set the term's continuous assessment (CA) types before teachers enter scores. Each score is out of 100. The first real CA entry locks the set names. In **Marks → Considered sets**, choose the sets to average equally at midterm. End-of-term scores use the school CA and exam weights. Division analysis applies only to four complete subjects. The administrator or director must enter four increasing maximum aggregates and an approval reference to enable it. Ranking stays separate.
-- Under **Report cards**, choose **End of term**, **Midterm** or **Report comments**. Class teachers and leaders can record comments. The headteacher, administrator or director can enter the headteacher comment. Choose **Dates** to add term dates for the current session. Print one learner or a class after reviewing the results.
+- **Marks → Considered sets** shows the three school exams. Enter Assessment One, Assessment Two and End of Term out of 100. Midterm uses the first two marks. The final report averages all three equally and rounds each subject once to one decimal place. The report total adds those displayed averages. The overall percentage divides that total by the subject count. Incomplete results stay pending. An older combined CA remains visible in mark entry for reference. Fill both assessment fields from the original registers. Terms with explicitly saved older rules retain their calculation.
+- **Grading rules** uses the school report scale, beginning with D1 at 80 and D2 at 75. Division analysis applies only to four complete subjects. The administrator or director must enter four increasing maximum aggregates and an approval reference to enable it. Ranking stays separate.
+- Under **Report cards**, choose **End of term**, **Midterm** or **Report comments**. Class teachers and leaders can record comments. The headteacher, administrator or director can enter the headteacher comment. Choose **Dates** to add term dates for the current session. Enter a pay code and LIN in the student record if available. Print one learner or a class after reviewing the results.
 - Under **Nursery**, choose **Assessment** to record observations by learning area, **Evaluation** to enter overall comments or **Nursery reports** to print. Define the learning areas in each class's subjects and assign these to teachers. The descriptive levels are Emerging, Developing, Secure and Extending. Unassessed areas can remain blank. These levels do not affect primary grades or ranks.
 
 ### Personal passkeys and attendance
@@ -113,7 +114,7 @@ Under **Settings → Sample accounts**, authorised administrators can check pare
 
 ## Maintaining the release
 
-The school’s Supabase service handles sign-in, school records, permissions and phone alerts. Keep server code and credentials outside this browser repository. The service worker handles generic alerts and opens the noticeboard. It does not cache authentication responses or school records.
+The school’s Supabase service handles sign-in, school records, permissions and phone alerts. Keep server code and credentials outside this browser repository. The sign-in page starts fetching the school workspace when you use the sign-in form. The service worker reuses versioned public files from the browser cache, handles generic alerts and opens the noticeboard. It does not cache authentication responses or school records.
 
 When updating a GitHub repository manually, keep `docs` and `tools` at the top level alongside this README, `.gitignore` and `.gitattributes`. Review the changed files before committing. Keep the file names and capitalisation unchanged.
 
@@ -122,10 +123,13 @@ Maintainers can use Node.js 20 or later for the following offline checks. Run th
 ```sh
 node tools/refresh-assets.cjs
 node --check docs/app.js
+node --check docs/modules.js
 node --check docs/sw.js
+node tools/check-loading.cjs
 node tools/check-signin.cjs
 node tools/check-passkeys.cjs
 node tools/check-exams.cjs
+node tools/check-three-sets.cjs
 node tools/check-reports.cjs
 node tools/check-pages.cjs docs
 ```

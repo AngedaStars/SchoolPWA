@@ -1,7 +1,7 @@
 'use strict';
 // Offline report checks. Use invented records and simulate per-learner print decisions.
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
-const src=fs.readFileSync(process.argv[2]||__dirname+'/../docs/app.js','utf8');
+const src=fs.readFileSync(process.argv[2]||__dirname+'/../docs/modules.js','utf8');
 const first=src.indexOf('const study ='),last=src.lastIndexOf('\n  return {',src.indexOf('\n})();',first));
 assert.ok(first>=0&&last>first,'Cannot locate the study module.');
 const per={year:'2026',term:'Term 1'},subjects=['Maths','English','Music','Science'];

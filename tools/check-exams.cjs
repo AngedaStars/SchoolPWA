@@ -1,7 +1,7 @@
 'use strict';
 // Exercise the portal's mark calculations offline, with invented records only.
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
-const src=fs.readFileSync(process.argv[2]||__dirname+'/../docs/app.js','utf8');
+const src=fs.readFileSync(process.argv[2]||__dirname+'/../docs/modules.js','utf8');
 const start=src.indexOf('const study ='), end=src.lastIndexOf('\n  return {',src.indexOf('\n})();',start));
 assert.ok(start>=0&&end>start,'Study module location');
 const per={year:'2026',term:'Term 1'}, classes=['a','b'].map(id=>({id,name:'Primary 6 '+id,subjects:'English, Maths, Science, Music'}));

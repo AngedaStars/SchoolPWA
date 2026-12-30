@@ -1,4 +1,4 @@
-// Build 5583b54b639a223d. A live school always needs a fresh session and connection.
+// Build c834ff2ef3ecaa0e. A live school always needs a fresh session and connection.
 // Clear old shell caches without navigating windows that may have unsaved forms.
 self.addEventListener('install', event=>event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate', event=>event.waitUntil((async()=>{
@@ -8,14 +8,27 @@ self.addEventListener('activate', event=>event.waitUntil((async()=>{
  await self.clients.claim();
 })()));
 
-// Revalidate just the public start page on launch. Never intercept school API calls.
+// Only content-versioned public files may use the browser's existing HTTP cache.
+// Keep navigation fresh and never handle Supabase, form requests or private records.
+const staticFiles=["Inter.woff2?v=535be0f7e117","app.css?v=b15f90769957bc","app.js?v=3859c92882ba90","courtyard.webp?v=dea34c619ebe","front-small.webp?v=1610fdbee870","front.webp?v=dfa29590ab6f","modules.js?v=a8687a021e5dc2"];
+const assets=new Set(staticFiles.map(path=>new URL(path,self.registration.scope).href));
 self.addEventListener('fetch',event=>{
  const request=event.request;
- if(request.method!=='GET'||request.mode!=='navigate')return;
- const page=new URL(request.url),scope=self.registration.scope;
- page.search='';page.hash='';
- if(page.href!==scope&&page.href!==new URL('index.html',scope).href)return;
- event.respondWith(fetch(request,{cache:'no-cache'}));
+ if(request.method!=='GET')return;
+ if(request.mode==='navigate'){
+   const page=new URL(request.url),scope=self.registration.scope;
+   page.search='';page.hash='';
+   if(page.href===scope||page.href===new URL('index.html',scope).href)
+     event.respondWith(fetch(request,{cache:'no-cache'}));
+ }else if(assets.has(request.url)&&['script','style','font','image'].includes(request.destination)&&
+          !['reload','no-store','no-cache'].includes(request.cache)){
+   event.respondWith(fetch(request,{cache:'force-cache'}));
+ }
+});
+self.addEventListener('message',event=>{
+ if(event.data?.type==='check-assets'&&event.ports[0]){
+   event.ports[0].postMessage(assets.has(event.data.script)&&assets.has(event.data.module)&&assets.has(event.data.style));
+ }
 });
 
 function portalWindow(tab){

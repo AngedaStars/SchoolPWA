@@ -11,6 +11,8 @@
 !/docs/_headers
 !/docs/index.html
 !/docs/app.js
+!/docs/modules.js
+!/docs/front-small.webp
 !/docs/app.css
 !/docs/app.webmanifest
 !/docs/sw.js
