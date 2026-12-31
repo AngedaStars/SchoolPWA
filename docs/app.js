@@ -1683,9 +1683,9 @@ function watchPortalUpdates(){
 // School-local dates, independent of the device's selected time zone.
 function newYearWindow(now){
  const day=isoDay(now);
- if(!/^\d{4}-01-0[123]$/.test(day))return null;
+ if(!/^\d{4}-01-0[1-7]$/.test(day))return null;
  const year=day.slice(0,4);
- return {year,remaining:Date.parse(year+'-01-04T00:00:00+03:00')-now.getTime()}
+ return {year,remaining:Date.parse(year+'-01-08T00:00:00+03:00')-now.getTime()}
 }
 function angedaFireworks(canvas){
  const ctx=canvas.getContext('2d',{alpha:true});
