@@ -1707,7 +1707,7 @@ const Finance = (() => {
     } else csv('Angeda-'+s.tab+'-'+today()+'.csv',[heads,...rows]);
   }
   function filters(monthly=false) {
-    const years=Array.from(new Set([current().year,...db.invoices.map(i=>i.year),...db.entries.map(i=>i.year),...db.budgets.map(i=>i.year),...db.payroll.map(i=>i.year),...db.fees.map(i=>i.year)])).filter(Boolean).sort().reverse();
+    const years=Array.from(new Set([current().year,...db.invoices.map(i=>i.year),...db.entries.map(i=>i.year),...db.budgets.map(i=>i.year),...db.payroll.map(i=>i.year),...db.fees.map(i=>i.year),...importRows().map(i=>i.year),...termPlans().map(i=>i.year)])).filter(Boolean).sort().reverse();
     return dropdown('term','All terms',schoolTerms)+dropdown('year','All years',years)+(monthly?'<input aria-label="Calendar month" type="month" data-fi-filter="month" value="'+txt(s.month)+'">':'');
   }
   const classFilter = () => dropdown('classId','All classes',db.classes.filter(c=>!c._sample||user?.isSample).map(c=>[c.id,c.name]));
@@ -1717,19 +1717,67 @@ const Finance = (() => {
   }
   const matchStudent = r => (!s.classId || r.classId===s.classId) && (!s.studentId || r.studentId===s.studentId);
   const periodLabel = () => (s.term || 'All terms')+' · '+(s.year || 'All years');
+  // Historical collection reports are read-only and never post to the ledger.
+  const importRows = () => sees('feeimports') && ['admin','director','bursar'].includes(user?.role) && !user.isSample
+    ? (db.feeimports||[]).filter(r=>!r._sample) : [];
+  const sourceClass = r => r.sourceClass || r.sheet;
+  const amountShown = v => v==null ? '—' : money(v);
+  function historyStatus(r) {
+    if(r.payable==null || r.balance==null || (!r.payable && r.t1==null && r.t2==null && r.t3==null))return 'Missing amounts';
+    if(r.balance<0)return 'Credit';
+    if(r.balance>0)return 'Balance due';
+    return r.payable?'Settled':'Zero payable';
+  }
+  function historyView(tabs) {
+    const all=importRows().filter(r=>inPeriod(r,s)&&matchStudent(r));
+    const rows=all.filter(r=>(!s.status||historyStatus(r)===s.status)&&searches([label(r.studentId),sourceClass(r),r.sheet,termOf(r)],s.q));
+    const heading='<div class="pagehead">'+promptTitle('Fee history',periodLabel()+' · Imported collection reports')+'</div>';
+    const due=sum(rows.filter(r=>r.balance>0),'balance'),credit=-sum(rows.filter(r=>r.balance<0),'balance');
+    const counters=kpis(['FileText','Reported payable',sum(rows,'payable')],['Wallet','Reported paid',sum(rows,'paid'),'UGX · Terms 2 and 3'],
+      ['Clock','Net balance',sum(rows,'balance')],['Wallet','Credit included',credit]);
+    const fields=filters()+studentFilters()+dropdown('status','All balances',['Balance due','Settled','Credit','Zero payable','Missing amounts'])+
+      '<input type="search" id="fiSearch" data-fi-filter="q" placeholder="Name, ID or class" aria-label="Search fee history" value="'+txt(s.q)+'">';
+    const info=note('Amounts in UGX. Payments cover Terms 2 and 3 together. A dash means the source cell was blank. These figures stay separate from posted invoices, receipts and cash balances.')+
+      note(rows.length+(rows.length===1?' record.':' records.')+' Positive balances total UGX '+money(due)+'. Credits reduce the net balance. Open a learner to check the original row.');
+    const list=rows.map(r=>{
+      const state=historyStatus(r);
+      return {values:[label(r.studentId),sourceClass(r),termOf(r),r.t1??'',r.t2??'',r.t3??'',r.payable??'',r.paid??'',r.balance??'',state,r.sheet,r.row],
+        cells:[link('historyDetail',learner(r.studentId).name||'Learner',r.id)+small([learner(r.studentId).code,sourceClass(r)].join(' · ')),
+          amountShown(r.t1),amountShown(r.t2),amountShown(r.t3),amountShown(r.payable),amountShown(r.paid),'<strong>'+amountShown(r.balance)+'</strong>',status(state)]};
+    });
+    return heading+counters+switcher(tabs)+info+table('Learner fee history',['Learner','#T1 arrears','#T2 fees','#T3 fees','#Payable','#Paid T2 + T3','#Balance','Status'],list,fields,false,'No imported learners match these filters.',
+      ['Learner','Source class','Report period','#Term 1 arrears','#Term 2 fees','#Term 3 fees','#Payable','#Paid Terms 2 and 3','#Balance','Status','Sheet','Row']);
+  }
+  function historyDetail(id) {
+    const r=importRows().find(x=>x.id===id);
+    if(!r)return;
+    const title=details([['Learner',label(r.studentId)],['Source class',r.sourceClass||r.sheet+' (from sheet)'],['Report',termOf(r)],['Source',r.sheet+' · row '+r.row],['Status',historyStatus(r)]]);
+    const amounts=[['Term 1 arrears',r.t1],['Term 2 fees',r.t2],['Term 3 fees',r.t3],['Total payable',r.payable],['Paid in Terms 2 and 3',r.paid],['Reported balance',r.balance]];
+    const breakdown=htmlTable(['Reported amount','#UGX'],amounts.map(([key,v])=>[key,amountShown(v)]));
+    const context=note('Read-only report. A dash marks an empty cell. Later transactions do not change this history.')+
+      (r.matched?note('This learner already had a school record. Check the posted invoices separately before collecting or carrying forward a balance.'):'');
+    const extra=Object.entries(r.sourceExpressions||{}).map(([k,v])=>[txt(({D:'Term 1 arrears',E:'Term 2 fees',F:'Term 3 fees',H:'Combined payments'})[k]||k),txt(v)]);
+    const calculations=extra.length?'<details><summary>Workbook calculations</summary>'+htmlTable(['Field','Source calculation'],extra)+'</details>':'';
+    const entry=user.role==='admin'&&sees('feeannotations')&&(db.feeannotations||[]).find(n=>!n._sample&&n.importId===id&&n.studentId===r.studentId);
+    const notes=entry?'<details><summary>Private source notes</summary>'+note('Unverified comments from the workbook. Visible to the administrator only.')+
+      htmlTable(['Cell','Source note'],Object.entries(entry.notes).map(([k,v])=>[txt(k+r.row),txt(v)]),true)+'</details>':'';
+    modal('Learner fee history','<div class="fin stack">'+title+breakdown+context+calculations+notes+'</div>',true);
+  }
   function financeView() {
     const canBill=canPost('invoices'), canPay=canPost('payments');
     const allRows=balanceRows(), rows=allRows.filter(r=>inPeriod(r,s)&&matchStudent(r)).reverse().sort(byDate);
     const ids=new Set(rows.map(r=>r.id));
     const t=totals(rows);
-    const tabs=schoolUser()?feeTabs:{invoices:'Invoices',payments:'Payments',arrears:'Arrears'};
+    const tabs=schoolUser()?(importRows().length?{...feeTabs,feeHistory:'Fee history'}:feeTabs):{invoices:'Invoices',payments:'Payments',arrears:'Arrears'};
     if(!tabs[s.tab]) s.tab='invoices';
+    if(s.tab==='feeHistory')return historyView(tabs);
     const extra=s.tab==='fees'?btn('rate','New fee item','Plus'):s.tab==='bursaries'?btn('adjust','Request adjustment','Plus'):btn('invoice','New invoice','Plus',s.studentId);
     const heading=promptTitle('Fees & payments',periodLabel()+(s.studentId?' · '+label(s.studentId):' · Ugandan shillings'));
     const actions=(canBill?extra:'')+(canPay?cta('pay','Record payment','Wallet',s.studentId):'');
     let html='<div class="pagehead">'+heading+'<div class="fin-btns">'+actions+'</div></div>';
     if(s.tab!=='fees') html+=kpis(['FileText','Net billed',t.billed,'UGX · '+rows.length+' invoices'],['Wallet','Collected',t.collected],['Clock','Outstanding',t.outstanding],['CalendarClock','Overdue',t.arrears]);
     html+=switcher(tabs);
+    if(tabs.feeHistory&&s.tab==='invoices')html+=note('Invoice totals cover posted transactions only. Open Fee history to see the imported school report.');
     const fields=filters()+studentFilters();
     if(s.tab==='instalments'){
       const list=rows.filter(r=>r.portions>1).flatMap(r=>schedule(r).map((x,j)=>{
@@ -1800,7 +1848,9 @@ const Finance = (() => {
     const bills=rows.map(r=>[link('bill',r.number,r.id),txt(termOf(r)),txt(r.item),money(r.amount),money(r.adjusted),money(r.paid),money(r.balance)]);
     const receipts=db.payments.filter(p=>p.studentId===id).sort(byDate).map(p=>[dateText(p.date),link('receipt',p.number,p.id),txt(p.method),txt(p.reference),hasReversal(p.id)?'Reversed':money(p.amount)]);
     const html=detailsHtml+(bills.length?htmlTable(['Invoice','Term','Item','#Billed','#Relief','#Paid','#Due'],bills)+summary('Total due',t.outstanding):note('This learner has no invoices.'))+(receipts.length?'<h3>Receipts</h3>'+htmlTable(['Date','Receipt','Method','Reference','#UGX'],receipts):'');
-    documentView('Fee statement',html,(canPost('invoices')?btn('invoice','New invoice','Plus',id):'')+(canPost('payments')&&t.outstanding>0?btn('pay','Record payment','Wallet',id):''),true);
+    const historical=importRows().filter(r=>r.studentId===id);
+    const actions=historical.map(r=>btn('historyDetail','Fee history · '+termOf(r),'FileText',r.id)).join('');
+    documentView('Fee statement',html+(historical.length?note('This statement covers posted transactions only. Imported fee history is kept separately.'):''),actions+(canPost('invoices')?btn('invoice','New invoice','Plus',id):'')+(canPost('payments')&&t.outstanding>0?btn('pay','Record payment','Wallet',id):''),true);
   }
   function bill(id) {
     const r=balanceRows().find(i=>i.id===id);
@@ -2021,6 +2071,31 @@ const Finance = (() => {
     });
   }
   const line = (name,n) => ({values:[name,n],cells:[txt(name),money(n)]});
+  // Imported forecasts stay separate from department limits and all ledger postings.
+  const canSeeTermPlans = () => sees('termplans') && ['admin','director','bursar'].includes(user?.role) && !user.isSample;
+  const termPlans = () => canSeeTermPlans() && Array.isArray(db.termplans)
+    ? db.termplans.filter(p=>!p._sample) : [];
+  function termPlanView() {
+    const plans=termPlans().filter(p=>inPeriod(p,s))
+      .sort((a,b)=>String(b.year).localeCompare(String(a.year)) || b.term.localeCompare(a.term));
+    const heading='<section class="panel fin-card">'+titleRow('School term budget',badge('Read only','blue'))+
+      '<div class="fin-filters">'+filters()+'</div><div class="fin-pad">'+
+      note('The period applies to the school plan and departmental budgets. These forecasts are separate from departmental limits and do not change the ledger or cashbook.')+'</div></section>';
+    if(!plans.length) return heading+note('No school plan has been imported for this period.');
+    return heading+plans.map(plan=>{
+      const groups=plan.groups.map(g=>{
+        const label=(g.direction==='income'?'Income':'Expenditure')+' · '+g.category;
+        const rows=g.items.map(item=>[txt(item.row),txt(item.label),money(item.amount)]);
+        return '<details><summary><strong>'+txt(label)+'</strong> · UGX '+money(g.amount)+'</summary>'+
+          htmlTable(['Source row','Item','#UGX'],rows,true)+'</details>';
+      }).join('');
+      return '<section class="panel fin-card">'+titleRow('Itemised plan · '+termOf(plan))+
+        '<div class="fin-pad stack">'+details([['Projected income','UGX '+money(plan.income)],
+          ['Planned expenditure','UGX '+money(plan.expenditure)],
+          [plan.surplus<0?'Projected deficit':'Projected surplus','UGX '+money(Math.abs(plan.surplus))]])+
+        note('Open a category to see each item and its row in the budget workbook.')+groups+'</div></section>';
+    }).join('');
+  }
   function accountView() {
     if(!accountTabs[s.tab])s.tab='entries';
     const allEntries=ledger();
@@ -2085,7 +2160,9 @@ const Finance = (() => {
         cells:[txt(r.department),txt(termOf(r)),money(r.budget),money(r.spent),money(r.budget-r.spent)],
         actions:r.id&&canPost('budgets')?link('budget','Edit',r.id):''
       }));
-      return html+table('Budget performance',['Department','Term','#Budget','#Actual','#Remaining'],items,filters());
+      const showPlan=canSeeTermPlans();
+      if(showPlan) html+=termPlanView();
+      return html+table('Departmental budget performance',['Department','Term','#Budget','#Actual','#Remaining'],items,showPlan?'':filters(),true,'No departmental budgets or spending match this view.');
     }
     const items=tb.map(a=>({values:[a.code,a.name,a.type,a.net],cells:[txt(a.code),txt(a.name),txt(a.type),money(a.net)]}));
     return html+table('Chart of accounts',['Code','Account','Type','#Net movement'],items,f);
@@ -2334,7 +2411,7 @@ const Finance = (() => {
     all:()=>{s.studentId='';s.pageNo=0;render()},
     prev:()=>{s.pageNo--;render()},next:()=>{s.pageNo++;render()},
     cancel:()=>closeModal(),csv:()=>exportReport(false),excel:()=>{if(report)exportXlsx(report.title,[report.heads,...report.rows])},print:()=>exportReport(true),docPrint:()=>{if(paper&&paper.owner===user) printDoc(paper.title,paper.html)},
-    bill,statement,receipt:id=>receipt(id),review,reverse,invoice,rate,batch,
+    historyDetail,bill,statement,receipt:id=>receipt(id),review,reverse,invoice,rate,batch,
     pay:id=>collectForm(id),payInvoice:id=>collectForm('',id),adjust:id=>collectForm('',id,true),
     account,entry,budget,reconcile,yearly,prepare,slip:payslip,paySalary,salarySchedule,
     paperExcel:()=>{if(paper?.owner===user&&paper.data)exportXlsx(paper.title,paper.data)},paperCsv:()=>{if(paper?.owner===user&&paper.data)csv('Angeda-'+paper.title+'.csv',paper.data)},
@@ -2943,15 +3020,17 @@ let enrollmentMode='gender', chartDay='';
 function enrollment(){
  const pool=activeStudents(), data=db.classes.map(k=>{
   const pupils=pool.filter(s=>s.classId===k.id),first=pupils.filter(s=>enrollmentMode==='gender'?s.gender==='Male':s.category==='Day').length;
-  return [k.id,first,pupils.length-first]
+  const second=pupils.filter(s=>enrollmentMode==='gender'?s.gender==='Female':s.category==='Boarding').length;
+  return [k.id,first,second,pupils.length-first-second]
  });
+ const unrecorded=data.some(x=>x[3]>0);
  const labels=enrollmentMode==='gender'?['Boys','Girls']:['Day','Boarding'];
  const step=Math.max(1,Math.ceil(Math.max(0,...data.flatMap(x=>x.slice(1)))/4)),max=step*4;
  return `<div class="panel plot"><div class="panelhead"><h2>${user.role==='matron'?'Boarders by class':'Student enrolment'}</h2><select aria-label="Enrolment breakdown" class="compact" id="breakdown"><option value="gender">By gender</option><option value="category" ${enrollmentMode==='category'?'selected':''}>By section</option></select></div>
- <div class="legend"><span><i></i>${labels[0]}</span><span><i></i>${labels[1]}</span></div>
+ <div class="legend" style="flex-wrap:wrap;gap:10px"><span><i></i>${labels[0]}</span><span><i></i>${labels[1]}</span>${unrecorded?'<span><i style="background:#66768a"></i>Unspecified</span>':''}</div>
  ${!data.length?'<div class="empty">'+(can('classes')?'Add your first class to see enrolment.':'No classes available for this account.')+'</div>':`<div class="plotarea">
  ${[4,3,2,1,0].map(n=>'<div class="gridline" style="bottom:'+n*25+'%"><span>'+step*n+'</span></div>').join('')}
- ${data.map(([id,a,b])=>`<button class="barset" data-act="class:${esc(id)}" aria-label="${esc(classNameOf(id))}, ${a} ${labels[0]}, ${b} ${labels[1]}"><i style="height:${a*100/max}%"></i><i style="height:${b*100/max}%"></i><span data-short="${esc(classShort(id).slice(0,3))}">${esc(classShort(id))}</span><em>${a} / ${b}</em></button>`).join('')}</div>`}
+ ${data.map(([id,a,b,missing])=>`<button class="barset" data-act="class:${esc(id)}" aria-label="${esc(classNameOf(id))}, ${a} ${labels[0]}, ${b} ${labels[1]}${unrecorded?', '+missing+' unspecified':''}"><i style="height:${a*100/max}%"></i><i style="height:${b*100/max}%"></i>${unrecorded?'<i style="background:#66768a;height:'+missing*100/max+'%"></i>':''}<span data-short="${esc(classShort(id).slice(0,3))}">${esc(classShort(id))}</span><em>${a} / ${b}${unrecorded?' / '+missing:''}</em></button>`).join('')}</div>`}
  </div>`
 }
 function roll(day){
@@ -3192,7 +3271,7 @@ function numbers(pool,staff,fs){
  const tiles=[
  ['students','GraduationCap',countUp(pool.length),user.role==='matron'?'Active boarders':'Total students',user.role==='matron'?'Boarding register':num(board)+' boarders',fullDirectory()?'+'+gain(pool,30):'',fullDirectory()?'Admissions in the last 30 days':'Active students',fullDirectory()?dates(pool,30):[]],
  ['teachers','UsersRound',countUp(teachers.length),'Teachers',num(staff.length-teachers.length)+' support staff',fullDirectory()?'+'+gain(teachers,365):'',fullDirectory()?'Teacher appointments in the last year':'Active teachers',fullDirectory()?dates(teachers,120):[]],
- ['finance','Wallet','<small>UGX</small> '+shortUGX(fs.collected),'Fees collected',esc(config().term)+' · '+esc(config().year),pc(fs.collected,fs.billed),money(fs.collected)+' received this term as a share of billed fees',amounts],
+ ['finance','Wallet','<small>UGX</small> '+shortUGX(fs.collected),'Fees collected',esc(config().term)+' · '+esc(config().year)+(sees('feeimports')&&db.feeimports?.length?' · Posted only':''),pc(fs.collected,fs.billed),money(fs.collected)+' received this term as a share of billed fees',amounts],
  ['classes','School',countUp(db.classes.length),'Classes',num(places)+' places',sees('students')&&user.role!=='matron'?pc(pool.length,places):'','Class list',sees('students')&&user.role!=='matron'?sizes:[]]
  ].filter(([page])=>hasPage(page));
  return tiles.length?`<section class="numbergrid" aria-label="School figures" style="--n:${tiles.length}">${tiles.map(([page,ic,n,label,sub,delta,hint,data],i)=>`
@@ -3923,11 +4002,17 @@ function viewRecord(k,id,checked=false){
  const title=r.name||r.title||forms[k][0];
  let links='';
  if(k==='students'){
+  if(r.sourceClass)vals.push(['Class at import',r.sourceClass]);
   if(sees('attendance')){
    const a=db.attendance.filter(x=>x.studentId===r.id&&validTerm(x));
    vals.push(['Attendance this term',pc(a.filter(x=>['Present','Late'].includes(x.status)).length,a.length)])
   }
   if(sees('invoices')&&(!sampleRow(r)||user.isSample))links+=action('statement:'+id,'Fee statement','Wallet');
+  if(sees('feeimports')&&['admin','bursar','director'].includes(user.role)&&!user.isSample&&!sampleRow(r)){
+    for(const row of (db.feeimports||[]).filter(h=>h.studentId===id&&!h._sample)){
+      links+='<button type="button" class="btn" data-fin="historyDetail" data-fi-id="'+esc(row.id)+'">Fee history · '+esc(row.term)+' '+esc(row.year)+'</button>';
+    }
+  }
   if(sees('marks'))links+=action('report:'+id,'Report card','BookOpen');
   if(can('parents'))links+=action('guardian:'+id,'Add guardian','UserPlus');
   if(can('messages'))links+=action('message:'+id,'Message','Mail');
@@ -3936,6 +4021,7 @@ function viewRecord(k,id,checked=false){
  if(canFile(k,r))links+=action('files14:'+t,'Supporting documents','FileText');
  if(k==='students'&&can('messages')&&!family())links+=action('contact14:'+t,'Contact guardian','Mail');
  if(k==='events'&&can('notices')&&!r.classId&&['Everyone','Families','Staff'].includes(r.audience)&&!sampleRow(r))links+=action('contact14:'+t,'Draft notice','Bell');
+ if(k==='classes'&&r.capacityBasis==='Imported register count')vals.push(['Capacity at import','Set to the class headcount. Confirm the number of places before adding learners.']);
  if(k==='classes'&&sees('students'))links+=action('class:'+id,'Class list','UsersRound');
  if(k==='messages'&&can('messages'))links+=action('message:'+r.studentId,'Reply','Mail');
  if(k==='students'&&sees('admissions'))links+=action('admissionprint:'+r.id,'Admission form','Printer');

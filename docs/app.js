@@ -23,7 +23,7 @@ function fmtDate(s,options={day:'numeric',month:'short',year:'numeric'}){
 }
 const defaultSettings = () => ({id:'school',name:'Angeda Stars Nursery & Primary School',location:'Nakawuka, Lugombya Zone, Wakiso District, Uganda',motto:'Modelling Excellence',email:'',phone:'',term:'Term '+Math.ceil(Number(today().slice(5,7))/4),year:today().slice(0,4)});
 const config = () => ({...defaultSettings(),...db.settings[0]});
-const kinds='students teachers classes attendance marks lessons timetable invoices payments accounts entries budgets bursaries payroll fees settings events notices boarding medical meals transport assets stock procurement stafflogs admissions parents messages library conduct grading staffattendance rollcall dorms routes'.split(' ');
+const kinds='feeimports feeannotations termplans students teachers classes attendance marks lessons timetable invoices payments accounts entries budgets bursaries payroll fees settings events notices boarding medical meals transport assets stock procurement stafflogs admissions parents messages library conduct grading staffattendance rollcall dorms routes'.split(' ');
 const blank=()=>Object.fromEntries(kinds.map(k=>[k,[]]));
 // Saving, changing access or changing register filters replaces the affected arrays.
 // Keys are weak so an old view cannot keep its records alive.
