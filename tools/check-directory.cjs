@@ -22,8 +22,9 @@ console.log('PASS unified directory, account boundaries, missing links and dupli
 let administrator=true,calls=[];
 const ctx={sampleRow:r=>!!r._sample,canSetMemberLogin:()=>administrator,can:()=>true,route:'students',
   byId:()=>({id:'one',_rev:8,_sample:true}),deleteSchoolUser:(r,page)=>calls.push([r,page])};
-const forms=vm.runInNewContext(read('function campusCanEdit(', 'const CampusOps=')+
- read('function deleteRecord(', 'function facts(')+'\n({deleteRecord,linkedPerson})',ctx);
+const forms=vm.runInNewContext(read('const isGraduateRow=', 'const graduateId=')+read('function campusCanEdit(', 'const CampusOps=')+
+ read('function deleteRecord(', 'function facts(')+'\n({deleteRecord,linkedPerson,campusCanEdit})',ctx);
+assert.equal(forms.campusCanEdit('students',{id:'past',status:'Graduated'}),false);
 for(const kind of ['parents','students','teachers']){
  assert.equal(forms.linkedPerson(kind,{_sample:true}),true);
  assert.equal(forms.linkedPerson(kind,normal),false);

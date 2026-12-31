@@ -171,7 +171,8 @@ const study = (() => {
   function attendanceReport(title,range) {
     const start = shiftedDate(s.date,1-Number(s.range==='term'?1:s.range));
     const p=current();
-    const entries=(db[s.roll]||[]).filter(x=>(s.range==='term'?sameTerm(x,p):x.date>=start&&x.date<=s.date)&&(s.roll!=='attendance'||x.classId===s.classId));
+    const live=s.range==='term'||s.date===today();
+    const entries=(db[s.roll]||[]).filter(x=>(!live||s.roll==='staffattendance'||!graduateId(x.studentId))&&(s.range==='term'?sameTerm(x,p):x.date>=start&&x.date<=s.date)&&(s.roll!=='attendance'||x.classId===s.classId));
     if(!entries.length)return empty('No saved entries for this period.');
     const byPerson=new Map();
     for(const r of entries){
@@ -187,11 +188,11 @@ const study = (() => {
     outputData(title,data,range);
     return attendanceTiles(entries)+ (missing.length?section('Unexplained absences',table(['Name','Date','Contact',''],missing.map(r=>{
       const p=lookup(rollId(r));
-      return row([esc(p?.name||'—'),esc(fmtDate(r.date)),esc(p?.phone||'—'),s.roll!=='staffattendance'&&p?action('alert','Prepare alert','MessageCircle','small',r.id):'']);
+      return row([esc(p?.name||'—'),esc(fmtDate(r.date)),esc(p?.phone||'—'),s.roll!=='staffattendance'&&p&&!isGraduateRow(p)?action('alert','Prepare alert','MessageCircle','small',r.id):'']);
     }))):'')+section(range,plainTable(data));
   }
   function canPostAbsence(r) {
-    return r && can('messages') && !family() && ['attendance','rollcall'].includes(s.roll) &&
+    return r && !graduateId(r.studentId) && can('messages') && !family() && ['attendance','rollcall'].includes(s.roll) &&
       r.status==='Absent' && !r.reason && !db.messages.some(x=>x.absenceRef===r.id&&x.absenceKind===s.roll);
   }
   async function postAbsence(id){
@@ -832,6 +833,7 @@ const study = (() => {
   const reportContext=(per,classId,mode)=>({classId,term:per.term,year:String(per.year),mode});
   const reportDateKey=c=>JSON.stringify([c.classId,c.term,c.year]);
   function reportRoster(per){
+    if(sameTerm(per))return activeRoster();
     const teacher=user.role==='teacher',enrolled=teacher?null:new Set(classMarks(s.classId).filter(m=>sameTerm(m,per)).map(m=>m.studentId));
     return db.students.filter(p=>teacher?p.classId===s.classId:
       enrolled.has(p.id)||p.classId===s.classId&&p.status==='Active').sort((a,b)=>a.name.localeCompare(b.name));
@@ -923,7 +925,7 @@ const study = (() => {
   // Profile and family shortcuts always open the current end of term card.
   async function printReport(studentId,per=current()){
     const p=byId('students',studentId);
-    if(!p||!sees('marks'))return toast('Learner not available.');
+    if(!p||!sees('marks')||(sameTerm(per)&&p.status!=='Active'))return toast('Learner not available for this term.');
     if(route==='academics'&&['reports','mini'].includes(s.academic)&&studentId===s.studentId&&$('#teacherCard'))return fetchTeacherCard(true);
     if(user.role==='teacher')return go('academics',{studentId});
     const owner=user,place=route,ctx=reportContext(per,p.classId,'end');
@@ -1263,7 +1265,7 @@ const study = (() => {
   }
   function performancePage(){
     const per=period(), rules=ruleSet(per);
-    const all=classMarks(s.classId).filter(m=>sameTerm(m,per)).map(m=>({...m,final:result(m,rules)})).filter(m=>m.final);
+    const all=classMarks(s.classId).filter(m=>sameTerm(m,per)&&(!sameTerm(per)||!graduateId(m.studentId))).map(m=>({...m,final:result(m,rules)})).filter(m=>m.final);
     if(!all.length)return empty('Save completed marks to see class performance.');
     const subjects=[...new Set(all.map(m=>m.subject))];
     const rows=subjects.map(subject=>{
@@ -1298,7 +1300,7 @@ const study = (() => {
     outputData('Class performance · '+className(s.classId),data,periodLabel(per));
     const support=all.filter(m=>m.final.points>6).sort((a,b)=>a.final.score-b.final.score).map(m=>[byId('students',m.studentId)?.name||'—',m.subject,m.final.score+'%',m.final.grade]);
     const trends=academicPeriods().map(p=>{
-      const set=ruleSet(p), scores=classMarks(s.classId).filter(x=>sameTerm(x,p)).map(x=>result(x,set)?.score).filter(n=>n!=null);
+      const set=ruleSet(p), scores=classMarks(s.classId).filter(x=>sameTerm(x,p)&&(!sameTerm(p)||!graduateId(x.studentId))).map(x=>result(x,set)?.score).filter(n=>n!=null);
       return scores.length?[periodLabel(p),scores.length,mean(scores)+'%']:null;
     }).filter(Boolean);
     return section('Subject performance',plainTable(data.slice(0,rows.length+1)))+rankings+section('Class trend',plainTable([['Term','Graded results','Mean score'],...trends]))+
@@ -1562,7 +1564,7 @@ function studyPage(page,params){return study.page(page,params);}
 function studyReport(studentId){
  if(user?.role==='teacher'){
    const p=byId('students',studentId);
-   if(!p||!user.classIds?.includes(p.classId)||!byId('classes',p.classId))return toast('Student not available in your assigned classes.');
+   if(!p||p.status!=='Active'||!user.classIds?.includes(p.classId)||!byId('classes',p.classId))return toast('Student not available in your assigned classes.');
    return go('academics',{studentId});
  }
  return study.printReport(studentId);
@@ -1850,7 +1852,7 @@ const Finance = (() => {
     const html=detailsHtml+(bills.length?htmlTable(['Invoice','Term','Item','#Billed','#Relief','#Paid','#Due'],bills)+summary('Total due',t.outstanding):note('This learner has no invoices.'))+(receipts.length?'<h3>Receipts</h3>'+htmlTable(['Date','Receipt','Method','Reference','#UGX'],receipts):'');
     const historical=importRows().filter(r=>r.studentId===id);
     const actions=historical.map(r=>btn('historyDetail','Fee history · '+termOf(r),'FileText',r.id)).join('');
-    documentView('Fee statement',html+(historical.length?note('This statement covers posted transactions only. Imported fee history is kept separately.'):''),actions+(canPost('invoices')?btn('invoice','New invoice','Plus',id):'')+(canPost('payments')&&t.outstanding>0?btn('pay','Record payment','Wallet',id):''),true);
+    documentView('Fee statement',html+(historical.length?note('This statement covers posted transactions only. Imported fee history is kept separately.'):''),actions+(canPost('invoices')&&learner(id).status==='Active'?btn('invoice','New invoice','Plus',id):'')+(canPost('payments')&&t.outstanding>0?btn('pay','Record payment','Wallet',id):''),true);
   }
   function bill(id) {
     const r=balanceRows().find(i=>i.id===id);
@@ -1926,6 +1928,7 @@ const Finance = (() => {
   const searchField = () => input('lookup','Find learner','','search','placeholder="Name or admission number" autocomplete="off"');
   function invoice(id='') {
     if(!canPost('invoices')) return toast('Issuing invoices requires finance access.');
+    if(id&&learner(id).status!=='Active')return toast('Select an active learner for a new invoice.');
     const list=studentsSorted(), term=current(), toPair=r=>[r.id,label(r.id)+' · '+classLabel(r.classId)];
     if(!list.length) return toast('Register an active learner first.');
     ask('New invoice',note('Billing period · '+termOf(term))+searchField()+chooser('studentId','Learner',[['','Select a learner'],...list.map(toPair)],id)+
@@ -2509,7 +2512,7 @@ const reports = (() => {
   function selectReport(key){
     const spec=available().find(item=>item[1]===key);if(!spec)return;
     state={owner:user.id+'|'+user.role+'|'+periodOf(config())+'|'+scopeVersion,key,group:spec[0],page:0,
-      period:spec[4].includes('period')?periodOf(config()):'',classId:'',from:'',to:'',category:'',department:'',subject:'',month:'',role:'',status:''};
+      period:spec[4].includes('period')?periodOf(config()):'',classId:'',from:'',to:'',category:'',department:'',subject:'',month:'',role:'',status:key==='register'?'Active':''};
   }
   function where(r){
     const st=state;
@@ -2524,8 +2527,10 @@ const reports = (() => {
     const key=state.key;
     const result=(columns,rows,stats=[],note='')=>({columns,rows,stats,note});
     const registrations = ['register','registrations','departures','enrolment','trend'];
+    const currentEntry=r=>where(r)&&(state.period!==periodOf(config())||!graduateId(r.studentId));
     if(registrations.includes(key)){
       let list=db.students.filter(where);
+      if(key==='register')list=list.filter(p=>!isGraduateRow(p));
       if(key==='departures')list=list.filter(x=>x.status==='Withdrawn'||x.status==='Graduated');
       if(key==='enrolment')list=list.filter(x=>x.status==='Active');
       const totals=[['Students',list.length],['Day scholars',count(list,'category','Day')],['Boarding',count(list,'category','Boarding')]];
@@ -2546,7 +2551,7 @@ const reports = (() => {
       return result(['Date','Applicant','Class','Guardian','Status'],list.map(x=>[x.date,x.name,classNameOf(x.classId),x.guardian,x.status]));
     }
     if(['attendance','staffattendance','rollcall','absences'].includes(key)){
-      const list=db[kind].filter(where).sort(byDate);
+      const list=db[kind].filter(key==='staffattendance'?where:currentEntry).sort(byDate);
       if(key==='absences'){
         const subset=list.filter(x=>x.status!=='Present');
         return result(['Date','Student','Class','Status','Reason'],subset.map(x=>[x.date,student(x.studentId).name,classNameOf(x.classId),x.status,x.reason]),
@@ -2564,7 +2569,7 @@ const reports = (() => {
         'Late arrivals count as attended. Each entry represents one recorded day for one person.');
     }
     if(key==='marks'||key==='performance'){
-      const items=db.marks.filter(where);
+      const items=db.marks.filter(currentEntry);
       const marks=items.map(m=>({...m,score:study.score(m)}));
       const completed=marks.filter(m=>m.score!=null);
       const average=list=>list.length?num(sum(list,'score')/list.length)+'%':'—';
@@ -2660,7 +2665,7 @@ const reports = (() => {
     if(keys.includes('dates'))html+=date('from','From')+date('to','Through');
     if(keys.includes('month'))html+=date('month','Pay month','month');
     for (const [k,label] of [['role','Role'],['subject','Subject'],['department','Department'],['status','Status']]) {
-      if(keys.includes(k))html+=select(k,label,[['','All '+(k==='status'?'statuses':k+'s')],...unique(list.map(r=>r[k])).sort()]);
+      if(keys.includes(k))html+=select(k,label,[['','All '+(k==='status'?'statuses':k+'s')],...(state.key==='register'&&k==='status'?registerStatuses():unique(list.map(r=>r[k])).sort())]);
     }
     return '<div class="panel pad rp-filters">'+html+control('reset','Reset','','link')+'</div>';
   }
@@ -2770,6 +2775,7 @@ const leadershipView14=(()=>{
     const dated=r=>dateOK(r.date)&&(!f.year||String(r.date||'').slice(0,4)===f.year);
     const cohort=(p,classId)=>p&&(!f.classId||(classId||p.classId)===f.classId)&&(!f.category||p.category===f.category);
     const relevant=r=>cohort(byPupil.get(r.studentId),r.classId);
+    const currentLearner=r=>relevant(r)&&(!(f.year===String(config().year)&&f.term===config().term)||byPupil.get(r.studentId)?.status!=='Graduated');
     const dept=r=>!f.department||r.department===f.department;
     const named=raw.students.filter(p=>cohort(p));
     const active=named.filter(p=>p.status==='Active');
@@ -2786,14 +2792,14 @@ const leadershipView14=(()=>{
       return [classLabel(id),a.length,count(a,'category','Day'),count(a,'category','Boarding'),admittedBy.get(id)?.length||0,outBy.get(id)?.length||0]
     });
     classRows.push(['Total',active.length,count(active,'category','Day'),count(active,'category','Boarding'),admit.length,registeredOut]);
-    const attend=raw.attendance.filter(r=>dateOK(r.date)&&period(r)&&relevant(r));
-    const rolls=raw.rollcall.filter(r=>dateOK(r.date)&&period(r)&&relevant(r));
+    const attend=raw.attendance.filter(r=>dateOK(r.date)&&period(r)&&currentLearner(r));
+    const rolls=raw.rollcall.filter(r=>dateOK(r.date)&&period(r)&&currentLearner(r));
     const attendanceRow=(label,xs)=>[label,xs.length,count(xs,'status','Present'),count(xs,'status','Late'),count(xs,'status','Absent'),count(xs,'status','Excused'),presence(xs)];
     const fees=Finance.balanceRows(raw).filter(r=>period(r)&&dateOK(r.date)&&relevant(r));
     const feeGroups=x=>[total(x,'net'),total(x,'paid'),total(x,'balance'),total(x,'late'),pct(total(x,'paid'),total(x,'net'))];
     const feeRows=summarise(fees,r=>r.classId||'',(xs,key)=>[classLabel(key),...feeGroups(xs)]);
     feeRows.push(['Total',...feeGroups(fees)]);
-    const marks=raw.marks.filter(r=>period(r)&&relevant(r)&&(!f.subject||r.subject===f.subject))
+    const marks=raw.marks.filter(r=>period(r)&&currentLearner(r)&&(!f.subject||r.subject===f.subject))
       .map(r=>({year:r.year,term:r.term,subject:r.subject,classId:r.classId,score:study.score(r)}));
     const done=marks.filter(r=>Number.isFinite(r.score));
     const trend=summarise(marks,r=>r.year+' · '+r.term,(xs,k)=>{
@@ -2921,12 +2927,13 @@ const leadershipView14=(()=>{
 })();
 
 const sections=[
- ['Main menu',['home','Dashboard','LayoutDashboard'],['leadership','Director’s overview','ChartNoAxesCombined'],['students','Students','GraduationCap','students'],['teachers','Teachers & staff','UsersRound','teachers'],['classes','Classes','School','classes'],['attendance','Attendance','CalendarCheck','attendance'],['academics','Academics','BookOpen','marks'],['timetable','Timetable','CalendarDays','timetable']],
+ ['Main menu',['home','Dashboard','LayoutDashboard'],['leadership','Director’s overview','ChartNoAxesCombined'],['students','Students','GraduationCap','students'],['promotions','Promotions','ClipboardCheck','students'],['teachers','Teachers & staff','UsersRound','teachers'],['classes','Classes','School','classes'],['attendance','Attendance','CalendarCheck','attendance'],['academics','Academics','BookOpen','marks'],['timetable','Timetable','CalendarDays','timetable']],
  ['Management',['finance','Fees & payments','Wallet','invoices'],['accounts','Accounting','Landmark','entries'],['payroll','Payroll','Banknote','payroll'],['campus','School operations','Building2','campus'],['comms','Communications','MessagesSquare','comms'],['reports','Reports','ChartNoAxesCombined','reports']],
  ['System',['settings','Settings','Settings']]
 ];
 const allPages=sections.flatMap(group=>group.slice(1)), campusKinds=['boarding','dorms','medical','meals','routes','transport','assets','stock','library','procurement'], commsKinds=['events','notices','messages'];
 function allowed([page,,,kind]){
+ if(page==='promotions')return Promotions.visible();
  if(page==='leadership')return isAdmin()&&!user.isSample;
  if(page==='attendance'&&sees('rollcall'))return true; if(family())return (page==='finance'&&sees('invoices'))||['home','comms','settings'].includes(page);
  if(page==='reports')return sees('students')||sees('teachers')||sees('stock');
@@ -3001,7 +3008,8 @@ function render(){
  const hold=$('nav')?.scrollTop||0;
  $('#app').className='';$('#app').innerHTML=shell();$('nav').scrollTop=hold;
  const p=routeParams;routeParams={};
- $('#view').innerHTML=route==='home'?(family()?portal():dashboard()):['academics','attendance','timetable'].includes(route)?studyPage(route,p):['finance','accounts','payroll'].includes(route)?financePage(route,p):route==='leadership'?leadership14():route==='reports'?reports():route==='settings'?settingsPage():recordsPage(route,p);
+ if(route!=='promotions')Promotions.reset();
+ $('#view').innerHTML=route==='promotions'?Promotions.page(p):route==='home'?(family()?portal():dashboard()):['academics','attendance','timetable'].includes(route)?studyPage(route,p):['finance','accounts','payroll'].includes(route)?financePage(route,p):route==='leadership'?leadership14():route==='reports'?reports():route==='settings'?settingsPage():recordsPage(route,p);
  if(route==='academics'&&$('#teacherCard'))study.fetchTeacherCard();
  if(route==='home'&&user.passwordOnly&&isAdmin()){
    $('#view').insertAdjacentHTML('afterbegin','<aside id="mfaReminder" class="panel pad bar between securityReminder"><div><strong>Protect your school account</strong><p class="small muted">Two-step verification is optional. You can turn it on anytime in Settings.</p></div>'+action('secure','Set up two-step verification','KeyRound','btn small')+'</aside>');
@@ -3010,6 +3018,11 @@ function render(){
  document.title=pageName(route)+' · Angeda Stars';
 }
 const activeStudents=()=>db.students.filter(s=>s.status==='Active');
+// Keep the full authorised register for ID lookups, history and existing account links.
+const isGraduateRow=p=>p?.status==='Graduated';
+const graduateId=id=>isGraduateRow(byId('students',id));
+const registerStatuses=()=>[...new Set(['Active',...db.students.filter(p=>!isGraduateRow(p)).map(p=>p.status).filter(Boolean)])].sort();
+
 const classNameOf=id=>byId('classes',id)?.name||'Unassigned';
 const classShort=id=>classNameOf(id).replace('Primary ','P').replace(' Class','');
 const shortUGX=n=>n>=1e9?num(n/1e9)+'B':n>=1e6?num(n/1e6)+'M':n>=1000?num(n/1000)+'K':num(n);
@@ -3155,7 +3168,7 @@ function eventPanel(){
  return `<section class="panel campusEvents"><div class="panelhead"><h2>Upcoming events</h2>${action('tab:events','View all','','link')}</div><div class="familyDates">${list.map((e,i)=>`<button class="event" data-act="view:events:${esc(e.id)}"><span class="datebox ${['blue','purple','green'][i]}">${fmtDate(e.date,{month:'short'}).toUpperCase()}<b>${String(e.date).slice(-2)}</b></span><span><strong>${esc(e.title)}</strong><small>${esc([fmtDate(e.date,{weekday:'short'}),e.time||'All day',e.location].filter(Boolean).join(' · '))}</small><small>${esc(eventReach(e))}</small></span></button>`).join('')||'<p class="small muted">No upcoming events.</p>'}</div></section>`
 }
 function recent(){
- const dated=fullDirectory(),list=db.students.slice().sort(dated?(a,b)=>String(b.date||'').localeCompare(a.date||''):(a,b)=>a.name.localeCompare(b.name)).slice(0,5);
+ const dated=fullDirectory(),list=activeStudents().sort(dated?(a,b)=>String(b.date||'').localeCompare(a.date||''):(a,b)=>a.name.localeCompare(b.name)).slice(0,5);
  return `<div class="panel recent"><div class="panelhead"><h2>${dated?'Recent students':'Student directory'}</h2>${action('go:students','View all','','link')}</div><div class="tablewrap"><table><thead><tr><th>Student name</th><th>Student ID</th><th>Class</th><th>${dated?'Admission date':'Section'}</th><th>Status</th></tr></thead><tbody>${list.map(s=>'<tr><td><button class="person" data-act="view:students:'+esc(s.id)+'">'+avatar(s)+esc(s.name)+'</button></td><td>'+esc(s.code)+'</td><td>'+esc(classNameOf(s.classId))+'</td><td>'+(dated?fmtDate(s.date):esc(s.category))+'</td><td>'+badge(s.status,s.status==='Active'?'green':'gray')+'</td></tr>').join('')}</tbody></table>${list.length?'':'<p class="empty">No students to display.</p>'}</div></div>`
 }
 // School dashboard. Render only records and actions the signed-in user can use.
@@ -3336,6 +3349,7 @@ function valueOf(k,r,f){
   if(f==='audience')return r.audience||'Everyone';
   if(f==='time')return r.time||'All day'
  }
+ if(k==='students'&&f==='classId'&&r.classId)return Promotions.classLabel(r);
  if(refKey[f])return byId(refKey[f],r[f])?.name||'—';
  if(f==='students')return activeStudents().filter(s=>s.classId===r.id).length;
  if(f==='occupied')return k==='routes'?db.transport.filter(s=>s.routeId===r.id&&s.status==='Active').length:db.boarding.filter(s=>s.dormId===r.id&&s.status==='In residence').length;
@@ -3354,7 +3368,7 @@ function directoryColumns(k){
 function filtered(k){
  const {q='',filters={}}=listView,fields=directoryColumns(k);
  const d=k==='events'?today():null,criteria=Object.entries(filters),search=q.trim().toLowerCase();
- const rows=db[k].filter(r=>criteria.every(([a,b])=>!b||(k==='events'?eventMatches(r,a,b,d):r[a]===b))&&(!search||fields.map(f=>valueOf(k,r,f)).join(' ').toLowerCase().includes(search)));
+ const rows=db[k].filter(r=>(k!=='students'||!isGraduateRow(r))&&criteria.every(([a,b])=>!b||(k==='events'?eventMatches(r,a,b,d):r[a]===b))&&(!search||fields.map(f=>valueOf(k,r,f)).join(' ').toLowerCase().includes(search)));
  if(k==='events'){
   return rows.sort((a,b)=>a.date<d?(b.date<d?-byEventDate(a,b):1):b.date<d?-1:byEventDate(a,b))
  }
@@ -3366,6 +3380,7 @@ function campusCanAdd(k){
  return can(k)&&(k!=='procurement'||['admin','head','deputy','storekeeper'].includes(user.role))
 }
 function campusCanEdit(k,r){
+ if(k==='students'&&isGraduateRow(r)&&!sampleRow(r))return false;
  return !!r&&can(k)&&!['messages','procurement'].includes(k)&&!(k==='admissions'&&r.status==='Admitted')&&
   !(k==='assets'&&r.condition==='Disposed')&&!(k==='boarding'&&r.status==='Returned')
 }
@@ -3418,7 +3433,7 @@ const CampusOps=(()=>{
      }
      return decisions(r).map(d=>btn(d,steps[d][1],r.id,d!=='Declined')).join('')
    }
-   if(k==='medical'&&can('messages')&&byId('students',r.studentId))return btn('contact','Prepare family message',r.id);
+   if(k==='medical'&&can('messages')&&!graduateId(r.studentId)&&byId('students',r.studentId))return btn('contact','Prepare family message',r.id);
    if(!['stock','assets'].includes(k))return '';
    const list=r.campusLog||[],last=list[list.length-1];
    if(last)vals.push(['Last activity',last.date+' · '+last.type+' · '+last.note]);
@@ -3658,14 +3673,16 @@ function recordsPage(page,p){
  const tabs=families[page].filter(sees);
  if(listView.page!==page||p.tab||p.filters)listView={page,tab:tabs.includes(p.tab)?p.tab:tabs[0],q:'',filters:p.filters||{},idx:0};
  const {tab:k,filters}=listView;
+ if(k==='students'&&filters.status===undefined)filters.status='Active';
  const [title,record,,,filterspec]=forms[k];
  const info={students:'Manage enrolment, guardian details and student history.',classes:'Assign teachers, subjects and class sizes.',teachers:'Manage teaching and support staff.',campus:'Manage welfare, transport and school resources.',comms:family()?'School announcements and messages about your children.':'Manage school events, notices and family messages.'};
  const filtersHTML=k==='events'?eventFilters(filters):filterspec.split(' ').filter(f=>f&&(f!=='teacherId'||sees('teachers'))&&(f!=='department'||fullDirectory())).map(f=>{
-  const choices=refKey[f]?db[refKey[f]].map(r=>[r.id,recordName(r)]):[...new Set(db[k].map(r=>r[f]).filter(Boolean))].sort();
+  const choices=k==='students'&&f==='status'?registerStatuses():refKey[f]?db[refKey[f]].filter(r=>
+    refKey[f]!=='students'||!isGraduateRow(r)||r.id===filters[f]).map(r=>[r.id,recordName(r)]):[...new Set(db[k].map(r=>r[f]).filter(Boolean))].sort();
   return '<select class="compact" aria-label="'+esc(labelOf(k,f))+'" data-filter="'+f+'"><option value="">'+esc(({classId:'All classes',teacherId:'All staff',studentId:'All students',status:'All statuses',category:'All sections',gender:'All genders',subject:'All subjects',role:'All roles'})[f]||'All · '+labelOf(k,f))+'</option>'+options(choices,filters[f])+'</select>'
  }).join('');
  const stats=summaryTiles(k)+CampusOps.panel(k);
- return pageHead(pageName(page),info[page],(k==='students'&&can(k)?action('roster','Import','Upload'):'')+action('exportlist','CSV','Download')+action('excel14','Excel','Download')+(campusCanAdd(k)?action('edit:'+k,k==='messages'?'New message':'Add '+record,'Plus','btn primary'):''))+
+ return pageHead(pageName(page),info[page],(k==='students'&&Promotions.permitted()?'<button type="button" class="btn" data-pr="details">Quick entry</button>':'')+(k==='students'&&Promotions.visible()?action('go:promotions','Promotions','GraduationCap'):'')+(k==='students'&&can(k)?action('roster','Import','Upload'):'')+action('exportlist','CSV','Download')+action('excel14','Excel','Download')+(campusCanAdd(k)?action('edit:'+k,k==='messages'?'New message':'Add '+record,'Plus','btn primary'):''))+
  (tabs.length>1?'<div class="tabs">'+tabs.map(t=>action('tab:'+t,forms[t][0],'',k===t?'active':'')).join('')+'</div>':'')+
  '<div class="stack">'+(k==='notices'&&user.role==='admin'?'<p class="explain">Open a saved notice and select <strong>Send phone alert</strong> to notify people who enabled alerts.</p>':'')+stats+'<div class="panel"><div class="filters bar"><div>'+icon('Search',17)+'<input id="findrow" type="search" aria-label="Search '+esc(title)+'" placeholder="Search '+esc(title.toLowerCase())+'…" value="'+esc(listView.q)+'"></div>'+filtersHTML+tool('tab:'+k,'Reset filters','RotateCcw')+'</div><div id="listbody">'+recordTable()+'</div></div></div>'
 }
@@ -3781,16 +3798,25 @@ async function preparePortrait(file,documentScan=false){
  }
 }
 
+// Incomplete entries from earlier registers must keep their unknown details when edited.
+function missingLearnerField(k,r,f){
+ return k==='students'&&!!r?.id&&!r[f]&&['gender','category','guardian','date'].includes(f);
+}
 function inputFields(k,r){
  if(k==='events')return eventInputs(r);
  return (k==='classes'?'<p class="full explain">Use a unique class name such as Primary 5 East. To compare streams, give each the same class level, such as Primary 5, and a different stream name, such as East or West. Otherwise leave both fields blank.</p>':'')+(k==='admissions'&&r.online===true?'<p class="full explain">Online application. Confirm the family details and enter protected school file references. Mark the check as Verified or Not required only after review. Save and reopen the application to admit.</p>':'')+fieldList(k).map(([f,l,t,req])=>{
-  const val=r[f]??(f==='date'?today():''),attr='name="'+f+'" '+(req?'required ':'');
+  const missing=missingLearnerField(k,r,f);
+  if(missing)req=false;
+  if(k==='students'&&f==='status'&&!sampleRow(r)&&r.status!=='Graduated')t=t.split(',').filter(status=>status!=='Graduated').join(',');
+  const val=r[f]??(f==='date'&&!missing?today():''),attr='name="'+f+'" '+(req?'required ':'');
   let html;
   if(t.startsWith('@')||t.includes(',')){
    const list=t.startsWith('@')?db[t.slice(1)].filter(s=>!canManageSamples()||k==='events'||
      (['parents','messages','conduct'].includes(k)&&!r.id)||
-     sampleRow(s)===sampleRow(r)).filter(s=>k!=='boarding'||f!=='studentId'||s.category==='Boarding').map(s=>[s.id,recordName(s)+(s.code?' · '+s.code:'')]).sort((a,b)=>a[1].localeCompare(b[1])):t.split(',');
-   html='<select '+attr+'>'+((t.startsWith('@')||!req)?'<option value="">Select '+esc(l.toLowerCase())+'</option>':'')+options(list,val)+'</select>'
+     sampleRow(s)===sampleRow(r))
+     .filter(s=>t!=='@students'||!isGraduateRow(s)||(r.id&&r[f]===s.id))
+     .filter(s=>k!=='boarding'||f!=='studentId'||s.category==='Boarding'||(r.id&&r[f]===s.id)).map(s=>[s.id,recordName(s)+(s.code?' · '+s.code:'')]).sort((a,b)=>a[1].localeCompare(b[1])):t.split(',');
+   html='<select '+attr+'>'+((t.startsWith('@')||!req||(k==='students'&&['gender','category'].includes(f)))?'<option value="">Select '+esc(l.toLowerCase())+'</option>':'')+options(list,val)+'</select>'
   }else if(t==='memo')html='<textarea '+attr+'maxlength="3500">'+esc(val)+'</textarea>';
   else if(t==='photo')return '<div class="full stack"><label>Photo<input type="file" name="photo" accept="image/jpeg,image/png,image/webp" aria-describedby="photoSize"></label>'+
    '<span id="photoSize" class="muted small">JPG, WebP or PNG up to 8 MB. New photos are resized on this device to 32 KB or less.</span>'+
@@ -3812,7 +3838,7 @@ function registrationAllowed(k,r){
  if(k==='teachers')return r.role==='Teacher'&&r.status==='Active';
  if(k==='students')return r.status==='Active'&&!sampleRow(byId('classes',r.classId));
  const child=byId('students',r.studentId);
- return !!child&&!sampleRow(child);
+ return !!child&&!sampleRow(child)&&!isGraduateRow(child);
 }
 function registrationPanel(k,r,existing=false){
  if(!canSetMemberLogin()||!registrationRoles[k]||!can(k)||sampleRow(r))return '';
@@ -3843,7 +3869,7 @@ function connectRegistration(form,k,r,existing=false){
  function sync(){
    const eligible=k==='teachers'?value('role')==='Teacher'&&value('status')==='Active':
      k==='students'?value('status')==='Active'&&!sampleRow(byId('classes',value('classId'))):
-     !sampleRow(byId('students',value('studentId')));
+     !sampleRow(byId('students',value('studentId')))&&!graduateId(value('studentId'));
    const enabled=eligible&&(!toggle||toggle.checked);
    panel.hidden=!eligible;
    if(toggle)toggle.disabled=!eligible;
@@ -4035,9 +4061,14 @@ function editRecord(k,id,prefill={},application=null){
      }
      continue
     }
-    if(req&&!val?.trim())throw Error('Enter '+l.toLowerCase()+'.');
+    if(req&&!val?.trim()&&!missingLearnerField(k,old,f))throw Error('Enter '+l.toLowerCase()+'.');
     item[f]=t==='int'&&val!==''?Number(val):val.trim();
    }
+   if(k==='students'&&!sampleRow(item)){
+     if(item.status==='Graduated')throw Error('Use Promotions to record P7 completion.');
+     if(old&&item.classId!==old.classId)item.classChangedOn=today();
+   }
+   if(k==='classes'&&old?.capacityBasis==='Imported register count'&&Number(item.capacity)!==Number(old.capacity))item.capacityBasis='Confirmed in Classes';
    CampusOps.validate(k,item,old);
    if(k==='events')checkEvent(item,fd,old);
    if(k==='notices')item.sampleNotice=PhoneAlerts.scope(fd,old);
@@ -4068,7 +4099,7 @@ function validateRecord(k,r){
  const same=(a,b)=>String(a).trim().toLowerCase()===String(b).trim().toLowerCase();
  if(r.code&&others.some(x=>same(x.code,r.code)))throw Error('This identification number is already in use.');
  if(['classes','dorms','routes'].includes(k)&&others.some(x=>same(x.name,r.name)))throw Error('This name is already in use.');
- if(['students','admissions'].includes(k)&&r.dob&&r.date<r.dob)throw Error('Check the date of birth.');
+ if(['students','admissions'].includes(k)&&r.dob&&r.date&&r.date<r.dob)throw Error('Check the date of birth.');
  if(k==='students'){
   if(r.status==='Active'&&others.filter(s=>s.status==='Active'&&s.classId===r.classId).length>=byId('classes',r.classId).capacity)throw Error('This class is full. Choose another class or increase its capacity.');
   if((r.status!=='Active'||r.category!=='Boarding')&&db.boarding.some(x=>x.studentId===r.id&&x.status==='In residence'))throw Error('Check the student out of boarding first.');
@@ -4204,7 +4235,10 @@ function viewRecord(k,id,checked=false){
  let links='';
  if(k==='students'){
   if(r.sourceClass)vals.push(['Class at import',r.sourceClass]);
-  if(sees('attendance')){
+  if(r.completionYear)vals.push(['P7 completion year',r.completionYear]);
+  else if(r.promotionYear)vals.push(['Last promotion year',r.promotionYear]);
+  links+=Promotions.profile(r);
+  if(!isGraduateRow(r)&&sees('attendance')){
    const a=db.attendance.filter(x=>x.studentId===r.id&&validTerm(x));
    vals.push(['Attendance this term',pc(a.filter(x=>['Present','Late'].includes(x.status)).length,a.length)])
   }
@@ -4214,17 +4248,17 @@ function viewRecord(k,id,checked=false){
       links+='<button type="button" class="btn" data-fin="historyDetail" data-fi-id="'+esc(row.id)+'">Fee history · '+esc(row.term)+' '+esc(row.year)+'</button>';
     }
   }
-  if(sees('marks'))links+=action('report:'+id,'Report card','BookOpen');
-  if(can('parents'))links+=action('guardian:'+id,'Add guardian','UserPlus');
-  if(can('messages'))links+=action('message:'+id,'Message','Mail');
+  if(r.status==='Active'&&sees('marks'))links+=action('report:'+id,'Report card','BookOpen');
+  if(!isGraduateRow(r)&&can('parents'))links+=action('guardian:'+id,'Add guardian','UserPlus');
+  if(!isGraduateRow(r)&&can('messages'))links+=action('message:'+id,'Message','Mail');
   if(sees('conduct'))links+=action('history:'+id,'History','History');
  }
  if(canFile(k,r))links+=action('files14:'+t,'Supporting documents','FileText');
- if(k==='students'&&can('messages')&&!family())links+=action('contact14:'+t,'Contact guardian','Mail');
+ if(k==='students'&&!isGraduateRow(r)&&can('messages')&&!family())links+=action('contact14:'+t,'Contact guardian','Mail');
  if(k==='events'&&can('notices')&&!r.classId&&['Everyone','Families','Staff'].includes(r.audience)&&!sampleRow(r))links+=action('contact14:'+t,'Draft notice','Bell');
  if(k==='classes'&&r.capacityBasis==='Imported register count')vals.push(['Capacity at import','Set to the class headcount. Confirm the number of places before adding learners.']);
  if(k==='classes'&&sees('students'))links+=action('class:'+id,'Class list','UsersRound');
- if(k==='messages'&&can('messages'))links+=action('message:'+r.studentId,'Reply','Mail');
+ if(k==='messages'&&!graduateId(r.studentId)&&can('messages'))links+=action('message:'+r.studentId,'Reply','Mail');
  if(k==='students'&&sees('admissions'))links+=action('admissionprint:'+r.id,'Admission form','Printer');
  if(k==='admissions'&&r.online===true){
   vals.unshift(['Source','Online application']);
@@ -4245,11 +4279,14 @@ function viewRecord(k,id,checked=false){
  $('#dialog [data-act="printrow"]').onclick=()=>printDoc(forms[k][0],details(true))
 }
 function portal(){
- return pageHead('My school',user.role==='learner'?'Your classes, assignments and reports.':'Attendance, term reports and updates for your family.',DeviceUI.home())+'<div class="stack">'+(sees('events')?eventPanel():'')+db.students.map(s=>{
+ const currentPupils=activeStudents();
+ const pastStatements=sees('invoices')?db.students.filter(s=>s.status!=='Active').map(s=>action('statement:'+s.id,s.name+' · Fee statement','Wallet')).join(''):'';
+ return pageHead('My school',user.role==='learner'?'Your classes, assignments and reports.':'Attendance, term reports and updates for your family.',DeviceUI.home())+'<div class="stack">'+(sees('events')?eventPanel():'')+currentPupils.map(s=>{
   const at=db.attendance.filter(x=>x.studentId===s.id&&validTerm(x)).sort((a,b)=>b.date.localeCompare(a.date));
   const topics=db.lessons.filter(r=>r.type==='Assignment'&&r.classId===s.classId&&validTerm(r));
   return '<div class="panel pad stack"><div class="bar">'+avatar(s)+'<h2>'+esc(s.name)+'</h2>'+badge(classNameOf(s.classId),'blue')+'</div><div class="bar">'+action('report:'+s.id,'Report card','BookOpen','btn primary')+(sees('invoices')?action('statement:'+s.id,'Fee statement','Wallet'):'')+(can('messages')?action('message:'+s.id,'Contact school','Mail'):'')+'</div><h3>Recent attendance</h3><div class="bar">'+(at.slice(0,6).map(r=>'<span class="small">'+fmtDate(r.date)+' '+statusTag(r.status)+'</span>').join('')||'No register for this term yet.')+'</div><h3>Assignments</h3>'+(topics.map(r=>'<p><b>'+esc(r.subject)+' · '+esc(r.topic)+'</b><br>'+esc(r.details)+' · '+fmtDate(r.date)+'</p>').join('')||'No assignments available.')+familyPlan(s)+'</div>'
- }).join('')+(db.students.length?'':'<div class="empty">There are no students linked to this account. Contact the school office.</div>')+familyMeals()+'</div>'
+ }).join('')+(currentPupils.length?'':'<div class="empty">No active learners are linked to this account.</div>')+
+ (pastStatements?'<section class="panel pad stack"><h2>Previous fee statements</h2>'+pastStatements+'</section>':'')+familyMeals()+'</div>'
 }
 function familyPlan(student){
  if(!family()||!sees('timetable'))return '';
@@ -4258,7 +4295,7 @@ function familyPlan(student){
  return '<details class="homeplan"><summary>Class timetable</summary>'+(rows.length?rows.map(r=>'<div><b>'+esc(r.day)+(r.date?' · '+fmtDate(r.date):'')+' · '+esc(r.start)+' – '+esc(r.end)+'</b><p>'+esc(r.subject)+(r.room?' · '+esc(r.room):'')+'</p></div>').join(''):'<p>No periods scheduled for this term.</p>')+'</details>'
 }
 function familyMeals(){
- if(!family()||!sees('meals')||!db.students.length)return '';
+ if(!family()||!sees('meals')||!activeStudents().length)return '';
  const list=db.meals.filter(r=>r.date>=today()&&r.date<=dateOffset(6)).sort((a,b)=>String(a.date).localeCompare(String(b.date))||['Breakfast','Break','Lunch','Supper'].indexOf(a.type)-['Breakfast','Break','Lunch','Supper'].indexOf(b.type));
  return list.length?'<section class="panel pad stack"><h2>School meals this week</h2>'+list.map(r=>'<p><b>'+fmtDate(r.date)+' · '+esc(r.type)+'</b> &nbsp; '+esc(r.name)+'</p>').join('')+'</section>':''
 }
@@ -4377,7 +4414,7 @@ function showSearch(){
  const field=$('#globalfind');field.focus();field.oninput=()=>{
   const q=field.value.toLowerCase().trim(),result=[];
   for(const [p,,ic] of allPages.filter(allowed))if(pageName(p).toLowerCase().includes(q))result.push(['go:'+p,pageName(p),ic,'Page']);
-  if(q&&!family())for(const k of ['students','teachers','classes'])if(sees(k))db[k].filter(x=>(x.name+' '+(x.code||'')+' '+(x.classId?classNameOf(x.classId):'')).toLowerCase().includes(q)).slice(0,20).forEach(r=>result.push(['view:'+k+':'+r.id,recordName(r),k==='students'?'GraduationCap':k==='classes'?'School':'UserRound',r.code||'Class']));
+  if(q&&!family())for(const k of ['students','teachers','classes'])if(sees(k))db[k].filter(x=>(k!=='students'||!isGraduateRow(x))&&(x.name+' '+(x.code||'')+' '+(x.classId?classNameOf(x.classId):'')).toLowerCase().includes(q)).slice(0,20).forEach(r=>result.push(['view:'+k+':'+r.id,recordName(r),k==='students'?'GraduationCap':k==='classes'?'School':'UserRound',r.code||'Class']));
   $('#results').innerHTML=result.map(([a,l,i,info])=>'<button type="button" class="result" data-act="'+esc(a)+'">'+icon(i)+esc(l)+'<small>'+esc(info)+'</small></button>').join('')||'<p class="empty">No results found.</p>'
  };field.oninput();field.onkeydown=e=>{if(e.key==='Enter')$('#results button')?.click()}
 }
@@ -4670,7 +4707,7 @@ async function memberPanel() {
     '<label style="display:flex;gap:9px;align-items:center;padding:7px 0;font-weight:500;cursor:pointer">'+
     '<input style="width:17px;flex:none" type="'+type+'" name="'+key+'" value="'+esc(val)+'"'+(checked?' checked':'')+'>'+esc(label)+'</label>';
   const group = (title, contents) => '<div><h3>'+esc(title)+'</h3><div style="padding:5px 12px;margin-top:8px;border:1px solid var(--line);border-radius:10px;max-height:185px;overflow:auto">'+contents+'</div></div>';
-  const studentLabel = s => [s.name,s.code,byId('classes',s.classId)?.name].filter(Boolean).join(' · ');
+  const studentLabel = s => [s.name,s.code,byId('classes',s.classId)?.name,isGraduateRow(s)?'Graduated':''].filter(Boolean).join(' · ');
   const byName = (a,b) => String(a.name).localeCompare(String(b.name));
   const reference = r => ({email:r.email,id:r.id,_rev:r._rev});
   let members=[], waiting=false, draft=null, query='', pending=null;
@@ -4813,7 +4850,7 @@ async function memberPanel() {
       } else if(kind==='parent'||kind==='learner') {
         box.innerHTML='<p class="muted">'+(kind==='learner'?'Choose this learner’s own record. They will sign in with the student ID on that record and their password.':'Verify each guardian relationship before granting access.')+'</p>'+
           '<input type="search" id="memberStudentSearch" placeholder="Find a student or admission number" aria-label="Find student">'+
-          group('Linked students',db.students.filter(s=>!sampleRow(s)).sort(byName).map(s=>check('students',s.id,studentLabel(s),v.studentIds?.includes(s.id),kind==='learner'?'radio':'checkbox')).join('')||'<p>Register a student first.</p>');
+          group('Linked students',db.students.filter(s=>!sampleRow(s)&&(!isGraduateRow(s)||(record?.role===kind&&record.studentIds?.includes(s.id)))).sort(byName).map(s=>check('students',s.id,studentLabel(s),v.studentIds?.includes(s.id),kind==='learner'?'radio':'checkbox')).join('')||'<p>Register a student first.</p>');
       } else box.innerHTML=sensitive?'<p class="muted">This role gives access to confidential school records. We recommend two-step verification.</p>':'';
     }
     links();
@@ -4839,6 +4876,7 @@ async function memberPanel() {
       if(!record&&members.some(r=>r.email?.toLowerCase()===body.email.toLowerCase()))return toast('Choose Manage on the existing account.');
       if(body.role==='teacher'&&!body.classIds.length)return toast('Select at least one assigned class.');
       if(['parent','learner'].includes(body.role)&&!body.studentIds.length)return toast('Select a student to link.');
+      if(body.studentIds.some(id=>graduateId(id)&&!(record?.role===body.role&&record.studentIds?.includes(id))))return toast('Choose a current learner for a new account link.');
       if(!record&&body.role!=='learner'&&canSetMemberLogin()){
         const login=readMemberLogin(form,true);
         if(!login)return;
@@ -4940,4 +4978,350 @@ async function memberPanel() {
   };
   return send('list');
 }
+const Promotions = (() => {
+ const permitted=()=>mode==='cloud'&&user?.role==='admin'&&!user.isSample&&can('students')&&can('conduct');
+ const visible=()=>mode==='cloud'&&!!user&&!user.isSample&&sees('students')&&['admin','director','head','deputy'].includes(user.role);
+ const classes=()=>db.classes.filter(c=>!sampleRow(c));
+ const active=()=>db.students.filter(p=>p.status==='Active'&&!sampleRow(p));
+ const rankLabels=['C1','C2','C3','P1','P2','P3','P4','P5','P6','P7'];
+ function level(c){
+   if(!c)return -1;
+   for(const value of [c.levelName,c.name]){
+     let s=String(value||'').toLowerCase().trim().replace(/[. _()-]+/g,'');
+     if(!s)continue;
+     if(/^(baby(class)?|classone|nurseryc1|nursery1|c1)[a-z]?$/.test(s))return 0;
+     if(/^(middle(class)?|classtwo|nurseryc2|nursery2|c2)[a-z]?$/.test(s))return 1;
+     if(/^(top(class)?|classthree|nurseryc3|nursery3|c3)[a-z]?$/.test(s))return 2;
+     const m=s.match(/^(?:p|primary)([1-7]|one|two|three|four|five|six|seven)(?:[a-z]|east|west|north|south|red|blue|green|p[1-7])?$/);
+     if(m)return 2+(Number(m[1])||['','one','two','three','four','five','six','seven'].indexOf(m[1]));
+   }
+   return -1;
+ }
+ const rank=id=>level(byId('classes',id));
+ const ordered=()=>classes().sort((a,b)=>level(a)-level(b)||a.name.localeCompare(b.name));
+ const orderedStudents=()=>active().sort((a,b)=>rank(a.classId)-rank(b.classId)||a.name.localeCompare(b.name));
+ const defaultYear=()=>String(Math.min(+currentYear()+1,Math.max(+currentYear(),Number(config().year)+(config().term==='Term 3'?1:0))));
+ const currentYear=()=>today().slice(0,4);
+ const nameOf=p=>p.name+' · '+p.code;
+ const available=(p,y)=>Number(p.promotionYear||0)<Number(y)&&(!p.date||Number(p.date.slice(0,4))<Number(y));
+ function destinations(p){
+   const n=rank(p.classId);
+   if(n<0)return [];
+   if(n===9)return [['graduated','Past learners']];
+   return ordered().filter(c=>level(c)===n+1).map(c=>[c.id,c.name]);
+ }
+ function plan(year,moves,expand=false,modeName='promote'){
+   if(!permitted())throw Error('Only the school administrator can make these changes.');
+   const demote=modeName==='demote',restore=modeName==='restore';
+   if(!['promote','demote','restore'].includes(modeName)||!Array.isArray(moves)||!moves.length||((demote||restore)&&moves.length!==1))throw Error('Check the learner selection.');
+   if(!/^20\d\d$/.test(year)||Number(year)<Number(currentYear())||Number(year)>Number(currentYear())+1)throw Error('Check the target school year.');
+   const rooms=classes(),census=new Map(rooms.map(c=>[c.id,0]));
+   for(const p of active())if(census.has(p.classId))census.set(p.classId,census.get(p.classId)+1);
+   const seen=new Set(),batch=uid(),date=today();
+   const entries=moves.map(move=>{
+     const p=byId('students',move.id),from=byId('classes',move.from),to=byId('classes',move.to);
+     if(!p||sampleRow(p)||seen.has(move.id)||!from||sampleRow(from)||!p._rev||p._rev!==move.rev||p.classId!==move.from||
+        p.status!==(restore?'Graduated':'Active'))throw Error('A learner record changed. Refresh and review the selection.');
+     seen.add(p.id);
+     const n=level(from),graduate=move.to==='graduated';
+     if(n<0||(!graduate&&(!to||sampleRow(to)||level(to)<0)))throw Error('Choose a valid destination class for '+p.name+'.');
+     if(restore){
+       if(n!==9||graduate||to.id!==from.id)throw Error('Only a completed P7 record can be returned to its original class.');
+     }else if(demote){
+       if(graduate||level(to)>=n)throw Error('Choose a lower class.');
+       if(!String(move.reason||'').trim())throw Error('Enter the reason for changing class.');
+     }else{
+       if(!available(p,year))throw Error(p.name+' is already placed for this year.');
+       if(graduate?n!==9:level(to)!==n+1)throw Error('Check the next class or P7 completion for '+p.name+'.');
+     }
+     if(graduate&&((db.boarding||[]).some(r=>r.studentId===p.id&&r.status==='In residence')||(db.transport||[]).some(r=>r.studentId===p.id&&r.status==='Active')))
+       throw Error('Close the active boarding or transport allocation for '+p.name+' before completing P7.');
+     if(!restore)census.set(from.id,census.get(from.id)-1);
+     if(!graduate)census.set(to.id,census.get(to.id)+1);
+     const transition=restore?'Reinstatement':demote?'Demotion':graduate?'Graduation':'Promotion';
+     const target=graduate?'Past learners':to.name;
+     const record={...p,classId:graduate?from.id:to.id,status:graduate?'Graduated':'Active'};
+     if(record.classId!==p.classId)record.classChangedOn=date;
+     if(restore){
+       record.completionYear='';record.promotionYear=p.beforeGraduationYear||'';record.beforeGraduationYear='';
+     }else if(!demote){
+       record.promotionYear=year;
+       if(graduate){record.completionYear=String(Number(year)-1);record.beforeGraduationYear=p.promotionYear||''}
+     }
+     const label=graduate?'P7 completed in '+record.completionYear:restore?'Returned to the active register':demote?'Demotion':'Promotion to '+year;
+     const log={id:uid(),studentId:p.id,date,type:'Status change',transition,batch,year,fromClassId:from.id,toClassId:graduate?'':to.id,
+       details:label+' · '+(restore?'Past learners':from.name)+' → '+target+(demote?' · '+move.reason.trim().slice(0,240):'')};
+     return {p,record,log,n,target,from,graduate};
+   }).sort((a,b)=>b.n-a.n||a.p.name.localeCompare(b.p.name));
+   const needs=[],changes=[];
+   for(const room of rooms){
+     const required=census.get(room.id);
+     if(!entries.some(e=>!e.graduate&&e.record.classId===room.id)||required<=Number(room.capacity))continue;
+     if(room.capacityBasis!=='Imported register count'||!can('classes'))throw Error(room.name+' needs '+required+' places but has '+room.capacity+'. Check capacity in Classes or change the selection.');
+     needs.push({id:room.id,name:room.name,previous:room.capacity,required,rev:room._rev});
+     if(expand)changes.push({kind:'classes',record:{...room,capacity:required,capacityBasis:'Confirmed during class movement'}});
+   }
+   if(!needs.length||expand)for(const e of entries)changes.push({kind:'students',record:e.record},{kind:'conduct',record:e.log});
+   if(changes.length>2500)throw Error('Choose fewer learners for this group.');
+   return {entries,changes,needs};
+ }
+ let state;
+ const viewId=()=>user.id+'|'+user.role+'|'+scopeVersion;
+ const click=(cmd,text,id='',primary=false)=>'<button type="button" class="btn '+(primary?'primary':'small')+'" data-pr="'+cmd+'" data-pid="'+esc(id)+'">'+esc(text)+'</button>';
+ const select=(key,title,items,value)=>'<label>'+esc(title)+'<select data-pref="'+key+'">'+options(items,value)+'</select></label>';
+ const setRow=(p,to)=>({id:p.id,from:p.classId,rev:p._rev,to});
+ const streamOf=p=>{
+   const rec=(db.feeimports||[]).find(r=>r.studentId===p.id&&r.classId===p.classId);
+   const tag=p.sourceClass||rec?.sourceClass||'';
+   return !p.promotionYear&&!p.classChangedOn&&level({name:tag})===rank(p.classId)?(tag.match(/^([PC]\.?)\d([A-Z])$/i)?.[2]||''):'';
+ };
+ function classLabel(p){
+   const stream=streamOf(p);
+   return classNameOf(p.classId)+(stream?' · '+stream:'');
+ }
+ const keyFor=(p)=>[p.name,p.code,classLabel(p)].join(' ').toLowerCase();
+ const archived=()=>db.students.filter(p=>p.status==='Graduated'&&!sampleRow(p)).sort((a,b)=>String(b.completionYear||'').localeCompare(String(a.completionYear||''))||a.name.localeCompare(b.name));
+ const currentRows=()=> (state.tab==='past'?archived():orderedStudents()).filter(p=>
+   (!state.classId||p.classId===state.classId)&&(!state.q||keyFor(p).includes(state.q.trim().toLowerCase()))&&
+   (state.tab!=='past'||!state.endYear||p.completionYear===state.endYear)&&
+   (state.tab!=='details'||!state.missing||(state.missing==='either'?(!p.gender||!p.category):!p[state.missing])));
+ const realTab=tab=>!permitted()?'past':['past','details'].includes(tab)?tab:'move';
+ function page(params={}){
+   if(!visible())return '';
+   if(!state||state.key!==viewId()||params.tab){
+     state={key:viewId(),tab:realTab(params.tab),year:defaultYear(),chosen:new Map(),targets:new Map(),edits:new Map(),q:'',classId:'',endYear:'',missing:''};
+     if(params.single&&state.tab==='move'){
+       const p=byId('students',params.single);
+       if(p&&p.status==='Active'&&!sampleRow(p)){
+         state.classId=p.classId;state.q=p.code;
+         const opts=destinations(p);
+         if(available(p,state.year)&&opts.length===1)choose(p,opts[0][0]);
+       }
+     }
+   }
+   const a=state,move=a.tab==='move',past=a.tab==='past',details=a.tab==='details';
+   const tabs=[['move','Promote learners'],['details','Learner details'],['past','Past learners']].filter(([k])=>permitted()||k==='past');
+   const years=[currentYear(),String(Number(currentYear())+1)];
+   const text=move?'Choose the learners who are ready to move. Anyone left unselected stays in their current class.':
+     past?'P7 completers stay on file with their original student IDs. Select a name to see their details and history.':
+     'Tick one option in each pair. Tap it again to clear it. You can change classes before you review and save all your edits.';
+   return '<div id="promotionPanel" class="stack pr">'+pageHead('Promotions',text,action('go:students','Students','UsersRound'))+
+     '<div class="tabs">'+tabs.map(([k,label])=>'<button type="button" class="'+(k===a.tab?'active':'')+'" data-pr="tab" data-pid="'+k+'" aria-pressed="'+(k===a.tab)+'">'+label+'</button>').join('')+'</div>'+
+     (move?'<section class="panel pad pr-head">'+select('year','Promote into',years.map(y=>[y,'School year '+y]),a.year)+'<div><h3>Automatic class placement</h3><p class="small muted">C1 → C2 → C3 → P1 through P7. Select only the P7 learners who completed '+(Number(a.year)-1)+'. Their records move to Past learners. Changes take effect as soon as you approve them. The school calendar stays unchanged.</p></div></section>':'')+
+     '<section class="panel pr-panel"><div class="pr-filter"><label>Find a learner<input type="search" placeholder="Name or Student ID" id="prSearch" value="'+esc(a.q)+'"></label>'+
+     select('classId',past?'Final class':'Current class',[['','All classes'],...ordered().filter(c=>!past||level(c)===9).map(c=>[c.id,c.name])],a.classId)+
+     (past?select('endYear','Completion year',[['','All years'],...new Set(archived().map(p=>p.completionYear).filter(Boolean))],a.endYear):'')+
+     (details?select('missing','Show',[['','All learners'],['either','Either detail missing'],['gender','Missing gender'],['category','Missing day or boarding']],a.missing):'')+'</div>'+
+     '<div id="prContent">'+content()+'</div></section></div>';
+ }
+ const choose=(p,value)=>{
+   let choices=destinations(p);
+   if(!choices.some(([k])=>k===value))return;
+   state.targets.set(p.id,value);state.chosen.set(p.id,setRow(p,value));
+ };
+ function detailsCount(){
+   const people=active(),missing=k=>people.filter(p=>!(state.edits.get(p.id)||p)[k]).length;
+   return '<strong>'+state.edits.size+' changed</strong><span>Still blank across the school · Gender '+missing('gender')+' · Day or boarding '+missing('category')+'</span>';
+ }
+ function content(){
+   const a=state,rows=currentRows(),move=a.tab==='move',past=a.tab==='past';
+   const selected=[...a.chosen.values()],grads=selected.filter(x=>x.to==='graduated').length;
+   const tools=move?'<div class="bar">'+click('select','Select eligible C1–P6')+
+     (rows.some(p=>rank(p.classId)===9)?click('finish','Select P7 completers'):'')+click('clear','Clear selection')+'</div>':'';
+   let summary=move?'<strong>'+selected.length+' selected</strong><span>Promote '+(selected.length-grads)+' · Complete P7 '+grads+'</span>':past?
+     '<strong>'+rows.length+' past learner'+(rows.length===1?'':'s')+'</strong>':detailsCount();
+   const buttons=past?'':move?click('review','Review selection','',true):click('confirmDetails','Review changes','',true);
+   const line=(p,i)=>{
+     const checked=a.chosen.has(p.id),opts=destinations(p),target=a.targets.get(p.id)||(opts.length===1?opts[0][0]:'');
+     const canPick=available(p,a.year)&&opts.length>0,edited=a.edits.get(p.id)||p;
+     const label='<div><strong>'+esc(p.name)+'</strong><small>'+esc(p.code)+'</small></div>';
+     let left=past?'<button type="button" class="pr-name" data-act="view:students:'+esc(p.id)+'">'+label+'</button>':move?
+       '<label class="pr-check"><input type="checkbox" aria-label="Select '+esc(p.name)+'" data-pick="'+esc(p.id)+'" '+(checked?'checked ':'')+(canPick&&target?'':'disabled')+'>'+label+'</label>':label;
+     let right;
+     if(past)right='<span>'+esc(p.completionYear||'Year unrecorded')+'</span>'+action('view:students:'+p.id,'View details','','btn small');
+     else if(move){
+       let dst=!available(p,a.year)?'Already placed':!opts.length?'Check class level':opts.length===1?esc(opts[0][1]):
+         '<select aria-label="Destination for '+esc(p.name)+'" data-to="'+esc(p.id)+'">'+options([['','Select stream'],...opts],target)+'</select>';
+       right='<div class="pr-target">'+dst+'</div><div>'+(checked?badge(target==='graduated'?'Complete P7':'Promote',target==='graduated'?'blue':'green'):badge('Stay','gray'))+'</div>';
+     }else{
+       const field=(k,items)=>'<div class="pr-pair" role="group" aria-label="'+(k==='gender'?'Gender':'Day or boarding')+' for '+esc(p.name)+'">'+items.map(value=>
+         '<label><input type="checkbox" data-person="'+esc(p.id)+'" data-attribute="'+k+'" value="'+value+'" aria-label="'+esc(p.name)+' · '+value+'" '+(edited[k]===value?'checked':'')+'>'+value+'</label>').join('')+'</div>';
+       right=field('gender',['Male','Female'])+field('category',['Day','Boarding']);
+     }
+     return '<div class="pr-row'+((move&&checked)||a.edits.has(p.id)?' pr-selected':'')+'">'+left+'<span class="pr-room">'+esc(classLabel(p))+'</span>'+right+'</div>';
+   };
+   const count=rows.length+' shown';
+   return '<div class="pr-summary"><div id="prCount" data-study-form="placement" aria-live="polite"'+(a.edits.size||a.chosen.size?' data-edited="1"':'')+'>'+summary+'</div>'+buttons+'</div>'+
+     '<div class="pr-tools">'+tools+'<span class="muted small">'+count+'</span></div>'+
+     '<div class="pr-grid'+(a.tab==='details'?' pr-details':'')+'"><div class="pr-row pr-heading"><span>Learner</span><span>Class</span><span>'+(move?'Next class':past?'Completed':'Gender')+'</span><span>'+(move?'Decision':past?'Record':'Day or boarding')+'</span></div>'+
+     (rows.length?rows.map(line).join(''):'<p class="empty">'+(past?'No past learners to display.':'No learners match these filters.')+'</p>')+'</div>';
+ }
+ function redraw(){
+   const box=$('#prContent');if(!box)return;
+   const y=box.querySelector('.pr-grid')?.scrollTop||0;
+   box.innerHTML=content();box.querySelector('.pr-grid').scrollTop=y;
+ }
+ function alertText(msg){toast(msg)}
+ function modalSubmit(title,body,button,build,done){
+   const owner=user,version=scopeVersion;
+   modal(title,'<form id="reviewMoves" class="stack pr">'+body+
+     '<p role="alert" class="pr-error"></p><div class="actions">'+action('close','Cancel')+'<button type="submit" class="btn primary">'+esc(button)+'</button></div></form>',true);
+   const form=$('#reviewMoves'),send=form.querySelector('[type=submit]');
+   form.onsubmit=async e=>{
+     e.preventDefault();if(busy||send.disabled||!form.isConnected)return;
+     const dialog=$('#dialog'),err=form.querySelector('.pr-error'),cancel=ev=>{ev.preventDefault();ev.stopImmediatePropagation()};
+     try{
+       if(!permitted()||owner!==user||scopeVersion!==version||enforceIdle())throw Error('Refresh the register and review these changes again.');
+       const changes=build(form);
+       if(!changes.length)throw Error('No changes selected.');
+       send.disabled=true;
+       dialog.addEventListener('cancel',cancel,true);
+       const close=[...dialog.querySelectorAll('button[data-act="close"]')];
+       close.forEach(b=>b.disabled=true);
+       err.textContent='Saving changes…';
+       try{
+         const ok=await commit(changes,'');
+         if(!ok){err.textContent='Save was not confirmed. Refresh the register and check it before trying again.';return}
+         if(owner===user&&scopeVersion===version){
+           if(state){state.edits.clear();state.chosen.clear();state.targets.clear()}
+           if(route==='promotions')render();
+           toast(done);
+         }
+       }finally{dialog.removeEventListener('cancel',cancel,true);close.forEach(b=>b.disabled=false)}
+     }catch(ex){err.textContent=ex.message;send.disabled=false}
+   };
+ }
+ function review(year,moves,modeName='promote'){
+   const x=plan(year,moves,false,modeName);
+   const n=x.entries.filter(e=>e.graduate).length;
+   const head=modeName==='demote'?'Demote learner':modeName==='restore'?'Return learner to P7':'Review promotions';
+   const summary=modeName==='promote'?'<p><strong>'+ (moves.length-n)+' to promote into '+year+' · '+n+' to move to Past learners</strong></p><p>These changes take effect immediately. Unselected learners stay in their current class.</p>':
+     modeName==='demote'?'<p>'+esc(moves[0].reason)+'</p>':'<p>This returns the learner to the active P7 register. Previous history remains available.</p>';
+   const list='<div class="pr-review">'+x.entries.map(e=>'<div><strong>'+esc(nameOf(e.p))+'</strong><span>'+esc(modeName==='restore'?'Past learners':e.from.name)+' → '+esc(e.target)+'</span></div>').join('')+'</div>';
+   const seats=x.needs.length?'<div class="explain"><strong>Confirm class places</strong><p>These limits came from the imported headcount. Confirm that the school has space before increasing them.</p>'+
+      x.needs.map(c=>'<p>'+esc(c.name)+' · '+c.previous+' → '+c.required+' places</p>').join('')+
+      '<label class="pr-check"><input required type="checkbox" name="expand">I confirm these new class limits.</label></div>':'';
+   const approval=n?'<label class="pr-check"><input required type="checkbox" name="completers">I confirm all selected P7 learners completed P7 in '+(Number(year)-1)+'.</label>':'';
+   modalSubmit(head,summary+list+seats+approval,modeName==='promote'?'Apply selected changes':head,form=>{
+     if(n&&!form.elements.completers?.checked)throw Error('Confirm the P7 completers.');
+     if(x.needs.length&&!form.elements.expand?.checked)throw Error('Confirm the class places.');
+     const fresh=plan(year,moves,!!x.needs.length,modeName);
+     if(JSON.stringify(fresh.needs)!==JSON.stringify(x.needs))throw Error('Class limits changed. Review the updated places.');
+     return fresh.changes;
+   },'Saved '+moves.length+' learner change'+(moves.length===1?'':'s')+'.');
+ }
+ function detailsReview(){
+   const rows=[...state.edits.values()];
+   if(!rows.length)return alertText('Change at least one learner detail first.');
+   const build=()=>rows.map(v=>{
+     const p=byId('students',v.id);
+     if(!p||p._rev!==v.rev||p.status!=='Active'||sampleRow(p)||!['','Female','Male'].includes(v.gender)||!['','Day','Boarding'].includes(v.category))
+       throw Error('Refresh before saving learner details.');
+     if(!v.rev)throw Error('Refresh the register before saving.');
+     if(v.category!=='Boarding'&&db.boarding.some(b=>b.studentId===p.id&&b.status==='In residence'))throw Error('Check '+p.name+' out of boarding before changing their section.');
+     return {kind:'students',record:{id:p.id,_rev:v.rev,...(v.gender===(p.gender||'')?{}:{gender:v.gender}),...(v.category===(p.category||'')?{}:{category:v.category})}};
+   });
+   const changes=build();
+   const body='<div class="pr-review">'+changes.map(({record:r})=>{
+     const p=byId('students',r.id);
+     return '<div><strong>'+esc(nameOf(p))+' · '+esc(classLabel(p))+'</strong><span>'+['gender','category'].filter(k=>k in r).map(k=>(k==='gender'?'Gender':'Section')+' · '+esc(p[k]||'Blank')+' → '+esc(r[k]||'Blank')).join('<br>')+'</span></div>';
+   }).join('')+'</div><label class="pr-check"><input type="checkbox" name="verified" required>I checked the selected details against the learner records.</label>';
+   modalSubmit('Review learner details',body,'Save details',form=>{
+     if(!form.elements.verified.checked)throw Error('Verify details before saving.');
+     const fresh=build();
+     if(JSON.stringify(fresh)!==JSON.stringify(changes))throw Error('Check the changes again before saving.');
+     return fresh;
+   },'Learner details updated.');
+ }
+ function individual(p,cmd){
+   if(!p||sampleRow(p)||!permitted())return;
+   if(cmd==='restore')return review(currentYear(),[setRow(p,p.classId)],'restore');
+   if(cmd==='promote')return go('promotions',{tab:'move',single:p.id});
+   const lower=ordered().filter(c=>level(c)>=0&&level(c)<rank(p.classId));
+   if(!lower.length)return alertText('No lower class is configured.');
+   modal('Demote learner','<form class="stack pr" id="demotionForm"><p><strong>'+esc(nameOf(p))+'</strong> · '+esc(classLabel(p))+'</p>'+
+    '<label>Move to a lower class<select name="target" required>'+options([['','Select a class'],...lower.map(c=>[c.id,c.name])],'')+'</select></label>'+
+    '<label>Reason for the move<input name="reason" required maxlength="240"></label><p role="alert" class="pr-error"></p>'+footer('Review demotion')+'</form>');
+   const form=$('#demotionForm');
+   form.onsubmit=e=>{
+     e.preventDefault();
+     try{review(currentYear(),[{...setRow(p,form.elements.target.value),reason:form.elements.reason.value.trim()}],'demote')}
+     catch(ex){form.querySelector('.pr-error').textContent=ex.message}
+   };
+ }
+ function profile(p){
+   if(!permitted()||sampleRow(p))return '';
+   if(p.status==='Graduated')return rank(p.classId)===9?click('restore','Return to P7',p.id):'';
+   if(p.status!=='Active')return '';
+   const n=rank(p.classId);
+   return (n>=0?click('promote',n===9?'Complete P7':'Promote',p.id):'')+(n>0?click('demote','Demote',p.id):'');
+ }
+ function onClick(b){
+   const cmd=b.dataset.pr,id=b.dataset.pid;
+   if(!visible()||busy||enforceIdle())return;
+   if(cmd==='details'&&permitted())return go('promotions',{tab:'details'});
+   if(['restore','promote','demote'].includes(cmd))return individual(byId('students',id),cmd);
+   if(route!=='promotions'||!state||state.key!==viewId())return;
+   if(cmd==='tab'){
+     if(state.tab===id)return;
+     if(state.chosen.size||state.edits.size)return confirmDo('Discard selection?','Switching views will discard your unsaved selections.',()=>go('promotions',{tab:id}),'Discard');
+     return go('promotions',{tab:id});
+   }
+   if(!permitted())return;
+   if(cmd==='confirmDetails')return detailsReview();
+   if(cmd==='review')return state.chosen.size?review(state.year,[...state.chosen.values()]):alertText('Select at least one learner to review.');
+   if(cmd==='clear')state.chosen.clear();
+   if(cmd==='select'||cmd==='finish'){
+     for(const p of currentRows()){
+       if(!available(p,state.year)||(rank(p.classId)===9)!==(cmd==='finish'))continue;
+       const opts=destinations(p);choose(p,state.targets.get(p.id)||(opts.length===1?opts[0][0]:''));
+     }
+   }
+   redraw();
+ }
+ document.addEventListener('click',e=>{
+   const b=e.target.closest('[data-pr]');if(!b)return;
+   try{onClick(b)}catch(error){alertText(error.message)}
+ });
+ document.addEventListener('input',e=>{
+   if(e.target.id!=='prSearch'||!visible()||!state)return;
+   state.q=e.target.value;redraw();
+ });
+ document.addEventListener('change',e=>{
+   const el=e.target;if(!el.closest('#promotionPanel')||!visible()||!state||state.key!==viewId())return;
+   const {pref,pick,to,person,attribute}=el.dataset;
+   if(pref){
+     if(pref==='year'){
+       if(state.chosen.size){el.value=state.year;return alertText('Clear the selection before changing the year.')}
+       state.year=el.value;render();return;
+     }
+     if(['classId','endYear','missing'].includes(pref))state[pref]=el.value;
+   }else if(!permitted())return;
+   else if(pick){
+     if(el.checked)choose(byId('students',pick),state.targets.get(pick)||destinations(byId('students',pick))[0]?.[0]);
+     else state.chosen.delete(pick);
+   }else if(to){
+     state.chosen.delete(to);state.targets.set(to,el.value);if(el.value)choose(byId('students',to),el.value);
+   }else if(person&&['gender','category'].includes(attribute)){
+     const p=byId('students',person);
+     if(!p||sampleRow(p)||p.status!=='Active'||state.tab!=='details')return;
+     const v=state.edits.get(person)||{id:p.id,rev:p._rev,gender:p.gender||'',category:p.category||''};
+     v[attribute]=el.checked?el.value:'';
+     if(v.gender===(p.gender||'')&&v.category===(p.category||''))state.edits.delete(person);else state.edits.set(person,v);
+     const row=el.closest('.pr-row');
+     if(row?.querySelectorAll&&$('#prCount')){
+       for(const other of row.querySelectorAll('input[data-attribute="'+attribute+'"]'))other.checked=other.value===v[attribute];
+       row.classList.toggle('pr-selected',state.edits.has(person));
+       const count=$('#prCount');
+       count.innerHTML=detailsCount();
+       if(count.dataset){if(state.edits.size)count.dataset.edited='1';else delete count.dataset.edited}
+       return;
+     }
+   }
+   redraw();
+ });
+ return {page,visible,permitted,plan,level,profile,classLabel,reset:()=>{state=null}};
+})();
+// End of school promotions
+
 const schoolModulesReady=true;

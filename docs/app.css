@@ -1037,3 +1037,68 @@ body.school-open #view{padding-bottom:max(86px,var(--edge))}
 .recordAccess .accessSubjects{padding:0 0 8px 24px}
 .recordAccess .accessChoices label{padding:7px 0;overflow-wrap:anywhere}
 .recordAccess .issueError:empty{display:none}
+
+/* Class placement and the learner register */
+#promotionPanel{min-width:0;gap:16px}
+.pr .pagehead,.pr .tabs{margin-bottom:0}
+.pr .tabs button{min-height:44px}
+.pr .pr-head,.pr .pr-filter{display:flex;flex-wrap:wrap;align-items:center;gap:14px 22px}
+.pr-head label{flex:0 1 210px}
+.pr-head>div{flex:1 1 320px}
+.pr-head h3{margin-bottom:4px}
+.pr-filter{padding:18px 20px}
+.pr-filter label{flex:1 1 150px}
+.pr-filter label:first-child{flex:1.6 1 200px}
+.pr input:not([type=checkbox]),.pr select{width:100%;min-width:0;max-width:100%}
+.pr-summary,.pr-tools,.pr-review>div{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
+.pr-summary,.pr-tools{padding:12px 20px}
+.pr-summary{background:var(--soft);border-block:1px solid var(--line);color:#631d34}
+.pr-summary>div{display:grid;gap:2px}
+.pr-summary span,.pr-review span{font-size:.84rem;color:var(--muted)}
+.pr-summary .btn,.pr-tools .btn{min-height:41px}
+.pr-grid{max-height:clamp(310px,61vh,760px);overflow:auto;scrollbar-gutter:stable;border-top:1px solid var(--line);container-type:inline-size}
+.pr-row{display:grid;grid-template-columns:minmax(0,2fr) minmax(80px,1fr) minmax(120px,1.2fr) minmax(106px,1fr);align-items:center;font-size:.89rem;gap:12px;padding:12px 20px;overflow-wrap:anywhere}
+.pr-row>*{min-width:0}
+.pr-row+.pr-row{border-top:1px solid #efe6e5}
+.pr-row small{display:block;color:var(--muted);font-size:.78rem;margin-top:2px}
+.pr-row.pr-heading{position:sticky;top:0;z-index:1;background:#fcf7f5;color:var(--muted);font-weight:620;font-size:.8rem}
+.pr-row.pr-selected{background:#fff7f1;box-shadow:inset 3px 0 var(--blue)}
+.pr .pr-check,.pr .pr-pair label{display:flex;flex-direction:row;align-items:center;min-height:44px;gap:9px;cursor:pointer;line-height:1.4}
+.pr .pr-check:has(:disabled){cursor:default;color:var(--muted)}
+.pr input[type=checkbox]{flex:none;width:18px;height:18px;margin:0;accent-color:var(--blue)}
+.pr-details .pr-row{grid-template-columns:minmax(0,1fr) minmax(68px,.45fr) minmax(179px,.95fr) minmax(186px,1fr)}
+.pr-pair{display:grid;grid-template-columns:.88fr 1.12fr;gap:5px}
+.pr .pr-pair label{justify-content:center;background:var(--paper);border:1px solid var(--line);border-radius:9px;padding:6px 3px;gap:5px;font-size:.815rem}
+.pr .pr-pair label:has(:checked){background:#f8e8ec;border-color:#b56077;color:#721b39;font-weight:660}
+.pr .pr-pair label:focus-within,.pr .pr-pair label:hover{border-color:var(--blue)}
+.pr .pr-name{background:none;color:var(--blue);text-align:left;padding:0;white-space:normal;overflow-wrap:anywhere}
+.pr .pr-name:hover{text-decoration:underline}
+.pr-target{font-weight:590}
+.pr-review{overflow:auto;max-height:40vh;border:1px solid var(--line);border-radius:12px}
+.pr-review>div{font-size:.85rem;padding:11px 14px;overflow-wrap:anywhere}
+.pr-review>div+div{border-top:1px solid var(--line)}
+.pr-review span{color:#78223d}
+.pr-error{color:var(--red);font-size:.9rem}
+.pr-error:empty{display:none}
+@container (max-width:675px){
+ .pr-grid .pr-row{grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;padding:11px 14px}
+ .pr-grid .pr-heading{display:none}
+ .pr-room{text-align:right;color:var(--muted);font-weight:600}
+ .pr-target:not(:has(select))::before{content:"→ ";color:var(--blue)}
+ .pr-pair{grid-column:1/-1;grid-template-columns:1fr 1fr}
+ .pr .pr-pair label{font-size:.875rem}
+ .pr-row>:last-child:not(.pr-pair){justify-self:end}
+}
+@media(max-width:650px){
+ .pr .pr-head label{flex:1 1 100%}
+ .pr .pr-filter{gap:10px}
+ .pr .pr-filter label{flex:1 1 115px}
+ .pr .pr-filter label:first-child{flex-basis:100%}
+ .pr-filter,.pr-summary,.pr-tools{padding:12px}
+ .pr .pr-summary .btn{width:100%}
+ .pr .tabs{gap:15px}
+ .pr .tabs button{font-size:.84rem}
+ .pr .pr-tools .bar{gap:7px}
+ .pr .pr-tools .btn{padding:7px 9px}
+ .pr .pr-grid{scrollbar-gutter:auto}
+}

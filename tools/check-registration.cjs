@@ -17,11 +17,18 @@ function setup(){
   Cloud:{members:async(action)=>{assert.equal(action,'list');return rows}},
   commit:async(changes,message,keep)=>{assert.equal(keep,true);saveCalls++;if(failSave)return false;for(const c of changes)db[c.kind].push(c.record);return true}};
  vm.createContext(ctx);
- vm.runInContext(get('const registrationRoles=', 'function editRecord(')+get('function canSetMemberLogin()', 'function canEditMemberLogin(')+get('function memberLoginFields(', 'function editMemberLogin('),ctx);
+ vm.runInContext(get('const isGraduateRow=', 'const registerStatuses=')+get('const registrationRoles=', 'function editRecord(')+get('function canSetMemberLogin()', 'function canEditMemberLogin(')+get('function memberLoginFields(', 'function editMemberLogin('),ctx);
  return ctx;
 }
 const copy=x=>JSON.parse(JSON.stringify(x));
 (async()=>{
+ {
+  const ctx=setup(),child=ctx.db.students[0];
+  assert(ctx.registrationAllowed('parents',{studentId:child.id}));
+  child.status='Graduated';
+  assert(!ctx.registrationAllowed('parents',{studentId:child.id}));
+  assert(!ctx.registrationAllowed('students',child));
+ }
  for(const k of ['students','teachers','parents']){
   let ctx=setup(),person={...basePerson},changes=[{kind:k,record:person}];
   if(k==='teachers'){person.code='T523';form.elements.loginId.value='T523';form.elements.loginPhone.value='+12025550109'}
