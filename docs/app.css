@@ -1102,3 +1102,28 @@ body.school-open #view{padding-bottom:max(86px,var(--edge))}
  .pr .pr-tools .btn{padding:7px 9px}
  .pr .pr-grid{scrollbar-gutter:auto}
 }
+
+#upperBoard{overflow:hidden}
+.upperGrid{width:100%;min-width:880px;border-collapse:collapse;table-layout:fixed}
+.upperGrid :is(td,th){padding:7px 3px;border:1px solid #bfb4b6;text-align:center;font-size:12px;white-space:normal;overflow-wrap:anywhere;line-height:1.3}
+.upperGrid th{background:#fbf3f4;color:#751a38}
+.upperGrid thead th{background:#751a38;color:white}
+.upperGrid small{display:block;margin-top:3px;font-size:10px;font-weight:400}
+.upperGrid button{background:none;border:none;color:#751a38;font-weight:700;width:100%;padding:3px 0;cursor:pointer}
+.upperGrid button:hover{background:#ffe9d9}
+.upperGrid .recess{background:#faf4e4;color:#634805}
+.upperGrid .recess b{writing-mode:vertical-rl;transform:rotate(180deg);letter-spacing:3px}
+@media screen{.upperGrid tbody th:last-of-type{position:sticky;left:0;z-index:1}.upperGrid thead th:nth-child(2){position:sticky;left:0;z-index:1}}
+@media print{
+#print .upperGrid{min-width:0;width:100%;page-break-inside:avoid}
+#print .upperGrid :is(td,th){font-size:7pt;border:1px solid #333;padding:1px;color:black;background:white}
+#print .upperGrid small{font-size:6pt}
+#print .upperGrid :is(td,th){padding:2px}
+#print .printcontent:has(.upperGrid) .printheader img{width:46px;height:46px}
+#print .printcontent:has(.upperGrid){font-size:8pt;line-height:1.12}
+#print .printcontent:has(.upperGrid) :is(h1,h3){margin:4px 0;font-size:10pt}
+}
+.myWeek{display:flex;gap:8px;flex-wrap:wrap;white-space:normal}
+.myWeek>div{padding:8px 12px;border-left:3px solid #c69435;background:#fcf5f7;border-radius:6px;color:#751a38}
+.upperGrid button{min-height:36px}
+#upperBoard .tablewrap{overflow:auto}

@@ -1399,6 +1399,164 @@ const study = (() => {
     return save('lessons',{...byId('lessons',id),id:id||uid(),...rest,...current(),classId:s.classId,topic:topic.trim(),details:details.trim()},'Learning record saved');
   }
   const teachers=()=>db.teachers.filter(x=>x.role==='Teacher'&&x.status==='Active');
+  const timetableAdmin=()=>user.role==='admin'&&can('timetable');
+  function codeOf(value){
+   const v=String(value||'').toUpperCase().replace(/[^A-Z]/g,'');
+   return /^(MATHEMATICS|MATHS?|NUMERACY)$/.test(v)?'MATH':/^ENGLISH(LANGUAGE)?$|^ENG$/.test(v)?'ENG':/^(SCI|SCIENCE|INTEGRATEDSCIENCE)$/.test(v)?'SCI':/^(SST|SOCIALSTUDIES)$/.test(v)?'SST':String(value||'').trim().toUpperCase();
+  }
+  const schoolDays=weekdays.slice(0,5);
+  const upperClasses=(all)=>all.filter(c=>!sampleRow(c)&&Promotions.level(c)>=6).sort((a,b)=>Promotions.level(a)-Promotions.level(b));
+  function initialBells(){
+   const times='07:30 08:30 09:30 10:30 11:00 12:00 13:00 14:00 15:00 16:00 17:00'.split(' ');
+   return times.slice(1).map((end,i)=>({start:times[i],end,kind:({0:'Activity',3:'Break',6:'Lunch',9:'Activity'})[i]||'Lesson',
+    labels:i===0?['Assembly','Aerobics','Assembly','Prep','Assembly']:i===9?['English prep','Maths prep','SST prep','Science prep','All']:schoolDays.map(()=>'Prep')}));
+  }
+  function allocateWeek(classes,staff,layout,existing,skills){
+   const added=[],load={},counts={},daily={},last={},gaps=[];
+   const bump=x=>{
+    if(x.date)return;
+    load[x.teacherId]=(load[x.teacherId]||0)+1;
+    const key=x.classId+'/'+codeOf(x.subject);
+    counts[key]=(counts[key]||0)+1;daily[key+x.day]=(daily[key+x.day]||0)+1;
+   };
+   existing.forEach(bump);
+   for(const day of schoolDays)for(const {start,end,kind} of layout){
+    if(kind!=='Lesson')continue;
+    const busy=existing.filter(x=>x.day===day&&x.start<end&&start<x.end);
+    const jobs=classes.filter(c=>!busy.some(x=>x.classId===c.id&&!x.date&&x.start===start&&x.end===end)).map(c=>{
+     const choices=[];
+     for(const subject of subjectsFor(c)){
+      const code=codeOf(subject);if(!code)continue;
+      for(const t of staff){
+       if(!skills[t.id]?.includes(code))continue;
+       const row={...current(),classId:c.id,room:c.name,day,start,end,date:'',subject,teacherId:t.id};
+       if(busy.some(x=>overlaps(row,x)))continue;
+       const key=c.id+'/'+code;
+       const score=(counts[key]||0)*100+(daily[key+day]||0)*8+(last[c.id]===code?4:0)+(load[t.id]||0)*5;
+       choices.push({row,score})
+      }
+     }
+     return {c,choices:choices.sort((a,b)=>a.score-b.score)}
+    }).sort((a,b)=>a.choices.length-b.choices.length);
+    // Minimum-cost matching per period. Each teacher can take just one class.
+    let best=[],cost=Infinity,steps=0;
+    function choose(i,set,sum){
+     if(++steps>35000||set.length+jobs.length-i<best.length||best.length===jobs.length&&sum>=cost)return;
+     if(i===jobs.length){
+      if(set.length>best.length||set.length===best.length&&sum<cost){best=set.slice();cost=sum}
+      return
+     }
+     for(const {row,score} of jobs[i].choices){
+      if(set.some(x=>x.teacherId===row.teacherId||x.room.toLowerCase()===row.room.toLowerCase()))continue;
+      choose(i+1,[...set,row],sum+score)
+     }
+     if(best.length<jobs.length)choose(i+1,set,sum)
+    }
+    choose(0,[],0);
+    for(const x of best){x.id=uid();added.push(x);bump(x);last[x.classId]=codeOf(x.subject)}
+    for(const j of jobs)if(!best.some(x=>x.classId===j.c.id))gaps.push(j.c.name+' '+day+' '+start)
+   }
+   const missing=classes.flatMap(c=>subjectsFor(c).filter(sub=>!counts[c.id+'/'+codeOf(sub)]).map(sub=>c.name+' · '+sub));
+   return {added,gaps,missing}
+  }
+  async function upperBoard(){
+   const box=$('#upperBoard'),owner=user,teacher=user.role==='teacher';
+   if(!box||owner.isSample||!sees("teachers")){if(box)box.remove();return}
+   const write=timetableAdmin(),term=current().year+'/'+current().term,staff=teachers().filter(t=>!sampleRow(t));
+   let existing=db.timetable.filter(x=>sameTerm(x)&&!sampleRow(x));
+   let saved;
+   try{saved=await Cloud.secure('bells-read',{term})}catch(e){box.textContent=e.message;return}
+   if(!box.isConnected||owner!==user)return;
+   const all=teacher?saved.classes:availableClasses();
+   if(!all||teacher&&!saved.week){box.textContent='Weekly timetable unavailable. Refresh to try again.';return}
+   if(teacher)existing=saved.week;
+   const classes=upperClasses(all),core=[...new Set(classes.flatMap(c=>subjectsFor(c).map(codeOf)))];
+   if(!classes.length&&!teacher){box.remove();return}
+   const name=id=>all.find(c=>c.id===id)?.name||'—';
+   let mine=teacher&&!!saved.mine;
+   function personal(){
+    if(!saved.mine)return empty('Ask the administrator to link your sign-in email to one active teacher record.');
+    const lessons=existing.filter(x=>x.teacherId===saved.mine).sort((a,b)=>a.start.localeCompare(b.start));
+    const days=weekdays.filter((day,i)=>i<5||lessons.some(x=>x.day===day));
+    return '<h3>'+lessons.filter(x=>!x.date).length+' lessons per week</h3>'+table(['Day','Periods and classes'],days.map(day=>row(['<strong>'+day+'</strong>','<div class="myWeek">'+(lessons.filter(x=>x.day===day).map(x=>'<div><b>'+esc(x.start+' – '+x.end)+'</b><br>'+esc(name(x.classId)+' · '+x.subject)+'<br><small>'+esc([x.room,x.date?'Exam '+x.date:''].filter(Boolean).join(' · '))+'</small></div>').join('')||'No lessons')+'</div>'])));
+   }
+   let layout=saved.layout||initialBells(),draft=null;
+   function grid(rows,interactive){
+    if(mine)return personal();
+    const weekly=rows.filter(x=>!x.date&&classes.some(c=>c.id===x.classId));
+    const matches=(x,b)=>b.kind==='Lesson'&&b.start===x.start&&b.end===x.end;
+    const extra=existing.filter(x=>!classes.some(c=>c.id===x.classId)||(x.date||!schoolDays.includes(x.day)||!layout.some(b=>matches(x,b))));
+    const staffView=sees('teachers');
+    const cell=x=>esc(codeOf(x.subject)||x.subject)+(staffView?'<small>'+esc(teacherName(x.teacherId))+'</small>':'');
+    const edit=x=>interactive&&write&&!draft?'<button type="button" data-study="slot" data-item="'+esc(x.id)+'">'+cell(x)+'</button>':cell(x);
+    return '<div style="overflow:auto"><table class="upperGrid"><thead><tr><th>Day</th><th>Class</th>'+layout.map(b=>'<th>'+esc(b.start)+'<br>'+esc(b.end)+'</th>').join('')+'</tr></thead><tbody>'+
+    schoolDays.map((day,d)=>classes.map((c,i)=>'<tr>'+(!i?'<th rowspan="'+classes.length+'">'+day.slice(0,3).toUpperCase()+'</th>':'')+'<th>'+esc(c.name)+'</th>'+layout.map(b=>{
+     if(['Break','Lunch'].includes(b.kind))return i||d?'':'<td rowspan="'+5*classes.length+'" class="recess"><b>'+b.kind.toUpperCase()+' TIME</b></td>';
+     if(b.kind==='Activity')return i?'':'<td rowspan="'+classes.length+'">'+esc(b.labels[d])+'</td>';
+     const x=weekly.find(x=>x.day===day&&x.classId===c.id&&matches(x,b));
+     return '<td>'+(x?edit(x):interactive&&write&&!draft?'<button type="button" data-fill="'+i+','+d+','+layout.indexOf(b)+'" aria-label="Add '+esc(c.name)+' '+day+' '+b.start+'">+ Add</button>':'—')+'</td>'
+    }).join('')+'</tr>').join('')).join('')+'</tbody></table></div><h3>Subject periods per week</h3>'+
+    classes.map(c=>'<div><strong>'+esc(c.name)+'</strong> &nbsp; '+subjectsFor(c).map(codeOf).map(k=>esc(k)+' ('+weekly.filter(x=>x.classId===c.id&&codeOf(x.subject)===k).length+')').join(' · ')+'</div>').join('')+
+    (staffView?'<h3>Teacher periods per week · all classes</h3><div>'+staff.map(t=>esc(t.name)+' ('+rows.filter(x=>!x.date&&x.teacherId===t.id).length+')').join(' · ')+'</div>':'')+
+    (extra.length?'<h3>Other times and exams</h3>'+extra.map(x=>'<div>'+esc([name(x.classId),x.date||x.day,x.start+'–'+x.end].join(' · '))+' '+edit(x)+'</div>').join(''):'')
+   }
+   function draw(){
+    box.innerHTML='<div class="bar between"><h2>'+(mine?'My weekly timetable':draft?'Allocation preview':'Weekly timetable · P4–P7')+'</h2><div class="bar">'+(teacher?'<button id="switchWeek" class="btn primary">'+(mine?'General timetable':'My lessons')+'</button>':'')+(write?(draft?'<button class="btn primary" id="applyWeek">Save '+draft.added.length+' periods</button><button class="btn" id="discardWeek">Discard</button>':'<button class="btn" id="bells">Change periods</button><button class="btn primary" id="balanceWeek">Generate week</button>'):'')+'<button class="btn" id="printWeek">Print week</button></div></div>'+
+    (draft?'<p>Existing bookings stay in place. '+(draft.gaps.length?draft.gaps.length+' unfilled slots. Check teacher availability, subject assignments and other times. '+esc(draft.gaps.slice(0,8).join(', ')):'All lesson slots filled.')+(draft.missing.length?' No lessons for '+esc(draft.missing.join(', '))+'. Check teacher assignments.':'')+'</p>':'')+grid([...existing,...(draft?.added||[])],true);
+    if(teacher)$('#switchWeek').onclick=()=>{mine=!mine;draw()};
+    box.querySelectorAll('[data-fill]').forEach(btn=>btn.onclick=()=>{
+     const [i,d,j]=btn.dataset.fill.split(',').map(Number);
+     editSlot('',{classId:classes[i].id,day:schoolDays[d],start:layout[j].start,end:layout[j].end})
+    });
+    $('#printWeek').onclick=()=>printDoc((draft?'Preview · ':'')+(mine?'My lessons · ':'Weekly timetable · ')+term,'<style>@page{size:landscape;margin:8mm}</style>'+grid([...existing,...(draft?.added||[])],false));
+    if(!write)return;
+    if(draft){
+     $('#discardWeek').onclick=()=>{draft=null;draw()};
+     $('#applyWeek').disabled=!draft.added.length;
+     $('#applyWeek').onclick=async()=>{
+      if(user!==owner||busy)return;
+      try{if((await Cloud.secure('bells-read',{term})).rev!==saved.rev)return toast('Period times changed. Refresh first.')}catch(e){return toast(e.message)}
+      if(box.isConnected&&user===owner)await commit(draft.added.map(record=>({kind:'timetable',record})),'Weekly periods saved')
+     };
+     return
+    }
+    $('#balanceWeek').onclick=()=>{
+     if(!staff.length)return toast('Add active teachers first.');
+     if(!core.length)return toast('Set the subjects for upper primary classes first.');
+     modal('Generate week','<form id="staffWeek" class="stack"><p>Tick each subject a teacher can teach. The preview fills open lessons and keeps existing periods and exams.</p>'+staff.map((t,i)=>'<div class="stack"><strong>'+esc(t.name)+'</strong><div class="bar">'+core.map(k=>'<label><input type="checkbox" name="t'+i+'" value="'+esc(k)+'" '+(String(t.subject||'').split(/[,/&;+]/).map(codeOf).includes(k)?'checked':'')+'> '+esc(k)+'</label>').join('')+'</div></div>').join('')+footer('Preview allocation')+'</form>',true);
+     $('#staffWeek').onsubmit=e=>{
+      e.preventDefault();if(!box.isConnected||owner!==user)return;
+      const data=new FormData(e.target);
+      draft=allocateWeek(classes,staff,layout,existing,Object.fromEntries(staff.map((t,i)=>[t.id,data.getAll('t'+i)])));
+      closeModal();draw()
+     }
+    };
+    $('#bells').onclick=()=>{
+     const copy=structuredClone(layout);
+     modal('Change periods','<form id="bellEditor" class="stack"><p>Use 24-hour times. Activities follow Monday to Friday. Changes apply to this term. Saved lessons keep their times until you edit them.</p><div id="bellRows" class="stack"></div><button type="button" class="btn" id="moreBell">Add period</button>'+footer('Save times')+'</form>',true);
+     const f=$('#bellEditor'),rows=$('#bellRows');
+     function fields(){
+      rows.innerHTML=copy.map((b,i)=>'<div class="stack"><div class="bar"><input style="width:115px" aria-label="Start" type="time" required value="'+esc(b.start)+'"><input style="width:115px" aria-label="End" type="time" required value="'+esc(b.end)+'"><select style="width:125px" aria-label="Period type">'+options(['Lesson','Break','Lunch','Activity'],b.kind)+'</select><button type="button" class="btn small" data-drop="'+i+'">Remove</button></div>'+(b.kind==='Activity'?'<div class="bar">'+schoolDays.map((d,j)=>'<label>'+d.slice(0,3)+'<input required maxlength="24" style="width:110px" value="'+esc(b.labels[j])+'"></label>').join('')+'</div>':'')+'</div>').join('');
+     }
+     function collect(){
+      Array.from(rows.children).forEach((el,i)=>{
+       const [start,end,...labels]=el.querySelectorAll('input');
+       Object.assign(copy[i],{start:start.value,end:end.value,kind:el.querySelector('select').value,...(labels.length?{labels:labels.map(x=>x.value)}:{})})
+      })
+     }
+     fields();rows.onchange=e=>{if(e.target.matches('select')){collect();fields()}};
+     rows.onclick=e=>{if(e.target.hasAttribute('data-drop')){collect();copy.splice(+e.target.dataset.drop,1);fields()}};
+     $('#moreBell').onclick=()=>{if(copy.length>=16)return toast('Up to 16 periods.');collect();copy.push({start:'',end:'',kind:'Lesson',labels:schoolDays.map(()=>'Prep')});fields()};
+     f.onsubmit=async e=>{
+      e.preventDefault();collect();copy.sort((a,b)=>a.start.localeCompare(b.start));
+      if(!copy.length||copy.some((b,i)=>b.start>=b.end||i&&b.start<copy[i-1].end)){fields();return toast('Enter non-overlapping periods with end after start.')}
+      if(!box.isConnected||owner!==user)return;
+      try{await Cloud.secure('bells-save',{term,layout:copy,rev:saved.rev||0});if(f.isConnected){closeModal();render()}}catch(e){fields();toast(e.message)}
+     }
+    }
+   }
+   draw()
+  }
   function timetablePage(){
     const staff=teachers();
     if(!staff.some(x=>x.id===s.teacher))s.teacher=staff[0]?.id||'';
@@ -1408,7 +1566,7 @@ const study = (() => {
       .sort((a,b)=>weekdays.indexOf(a.day)-weekdays.indexOf(b.day)||a.start.localeCompare(b.start));
     const title=byTeacher?teacherName(s.teacher):className(s.classId);
     const filters=toolbar((byTeacher?filter('teacher','Teacher',staff):classFilter()) + filter('day','Day',[['','All days'],...weekdays]));
-    const entries=list.filter(x=>!s.day||x.day===s.day),write=can('timetable');
+    const entries=list.filter(x=>!s.day||x.day===s.day),write=timetableAdmin();
     if (entries.length)outputData('Timetable · '+title,[['Day','Exam date','Start','End','Subject','Class',...(withStaff?['Teacher']:[]),'Room'],...entries.map(x=>[x.day,x.date||'',x.start,x.end,x.subject,className(x.classId),...(withStaff?[teacherName(x.teacherId)]:[]),x.room])],periodLabel());
     const rows=entries.map(x=>row([
       '<b>'+esc(x.day)+'</b>'+(x.date?'<div class="muted small">'+esc(fmtDate(x.date))+'</div>':''),
@@ -1417,13 +1575,15 @@ const study = (() => {
     ]));
     const buttons=(output?exports():'')+(write?action('slot','Add period','Plus','primary'):'');
     const message=!write?'No periods for this selection.':!availableClasses().length?'Add a class to create a schedule.':!staff.length?'Add an active teacher to create a schedule.':'No periods for this selection.';
-    return head('Timetable',periodLabel(),buttons)+'<div class="stack">'+(withStaff?tabs('timetable',[['class','By class'],['teacher','By teacher']]):'')+filters+
+    if(user.role==='teacher'&&!user.isSample)return head('Timetable',periodLabel())+'<section class="panel pad stack" id="upperBoard">Loading weekly timetable…</section>';
+    return head('Timetable',periodLabel(),buttons)+'<section class="panel pad stack" id="upperBoard" style="margin-bottom:18px;min-width:0">Loading weekly timetable…</section><div class="stack">'+(withStaff?tabs('timetable',[['class','By class'],['teacher','By teacher']]):'')+filters+
       section(title,rows.length?table(['Day','Time','Subject','Class',...(withStaff?['Teacher']:[]),'Room',''],rows):empty(message))+'</div>';
   }
-  function editSlot(id){
-    const x=byId('timetable',id), cls=byId('classes',x?.classId||s.classId);
+  function editSlot(id,preset){
+    if(!timetableAdmin())return;
+    const x=byId('timetable',id)||preset, cls=byId('classes',x?.classId||s.classId);
     if(!cls||!teachers().length)return toast('Add classes and teachers first.');
-    submitForm('slot',x?'Edit period':'Add period',
+    submitForm('slot',id?'Edit period':'Add period',
       `<input type="hidden" name="id" value="${esc(id)}"><div class="grid2">`+
       select('classId','Class',availableClasses(),cls.id)+select('subject','Subject',subjectsFor(cls),x?.subject)+
       select('teacherId','Teacher',teachers(),x?.teacherId||(s.timetable==='teacher'?s.teacher:cls.teacherId))+
@@ -1435,6 +1595,7 @@ const study = (() => {
       '<p class="muted small">Class, teacher and room must all be available for the entire period.</p>','Save period');
   }
   function saveSlot(values){
+    if(!timetableAdmin())return;
     const {id,type,...rest}=values;
     const record={...byId('timetable',id),...rest,...current(),id:id||uid(),room:values.room.trim()};
     if(!record.room)return toast('Enter the room name.');
@@ -1543,6 +1704,7 @@ const study = (() => {
     if(key==='remove-topic'&&(!leaders()||!can('lessons')||!syllabus(s.subject).some(t=>t.id===id)))return;
     if(key==='sheet')return uploadSheet();
     if(key==='template')return csv('Angeda-marks-'+className(s.classId)+'-'+s.subject+'.csv',[templateHeaders(),...activeRoster().map(p=>[p.code,p.name,...contextCols(),...caKeys().map(()=>''),'',''])]);
+    if(key==='remove-slot'&&!timetableAdmin())return;
     if(key==='slot')return editSlot(id);
     if(key.startsWith('remove-')){
       const kind=key==='remove-slot'?'timetable':'lessons';
@@ -1557,7 +1719,7 @@ const study = (() => {
     if(key==='export')return csv('Angeda-'+s.route+'-'+today()+'.csv',output.rows);
     if(key==='print')return printDoc(output.title,output.printBody||`<h3>${esc(output.subtitle)}</h3>`+plainTable(output.rows));
   });
-  return {page,printReport,fetchTeacherCard,score:m=>result(m,ruleSet(m))?.score??null,
+  return {page,upperBoard,printReport,fetchTeacherCard,score:m=>result(m,ruleSet(m))?.score??null,
     reportMarks:m=>threeSets(ruleSet(m))?[m.caParts?.[0],m.caParts?.[1],m.exam,oldCA(m)]:[null,null,m.exam,m.ca]};
 })();
 function studyPage(page,params){return study.page(page,params);}
@@ -3010,6 +3172,7 @@ function render(){
  const p=routeParams;routeParams={};
  if(route!=='promotions')Promotions.reset();
  $('#view').innerHTML=route==='promotions'?Promotions.page(p):route==='home'?(family()?portal():dashboard()):['academics','attendance','timetable'].includes(route)?studyPage(route,p):['finance','accounts','payroll'].includes(route)?financePage(route,p):route==='leadership'?leadership14():route==='reports'?reports():route==='settings'?settingsPage():recordsPage(route,p);
+ if(route==='timetable')void study.upperBoard();
  if(route==='academics'&&$('#teacherCard'))study.fetchTeacherCard();
  if(route==='home'&&user.passwordOnly&&isAdmin()){
    $('#view').insertAdjacentHTML('afterbegin','<aside id="mfaReminder" class="panel pad bar between securityReminder"><div><strong>Protect your school account</strong><p class="small muted">Two-step verification is optional. You can turn it on anytime in Settings.</p></div>'+action('secure','Set up two-step verification','KeyRound','btn small')+'</aside>');
