@@ -90,6 +90,10 @@ const study = (() => {
     const classes=availableClasses();
     const student=byId('students',params?.studentId);
     if (student) {s.studentId=student.id; s.academic='reports'; s.classId=student.classId; s.term=periodId(current()); s.allStreams='';}
+    if(route==='attendance'&&user.role==='teacher'&&!params?.classId&&!canRegisterClass(s.classId)&&s.lastPage!=='attendance'){
+      s.classId=classes.find(c=>canRegisterClass(c.id))?.id||s.classId;
+    }
+    s.lastPage=route;
     if (params?.classId) s.classId=params.classId;
     if (params?.date && route==='attendance') s.date=params.date;
     if (!classes.some(c=>c.id===s.classId)) s.classId=classes[0]?.id||'';
@@ -108,8 +112,9 @@ const study = (() => {
   }
   const rollId = x=>s.roll==='staffattendance'?x.teacherId:x.studentId;
   const dayIndex = ()=>new Map((db[s.roll]||[]).filter(x=>x.date===s.date).map(x=>[rollId(x),x]));
+  const writableRegister=()=>can(s.roll)&&(s.roll!=='attendance'||canRegisterClass(s.classId));
   function attendancePage() {
-    const rolls=[['attendance','Class register'],['rollcall','Boarding roll call'],['staffattendance','Staff attendance']].filter(([k])=>can(k));
+    const rolls=[['attendance','Class register'],['rollcall','Boarding roll call'],['staffattendance','Staff attendance']].filter(([k])=>k==='attendance'?sees(k):can(k));
     if(!rolls.length) rolls.push(['attendance','Class register']);
     if(!rolls.some(([k])=>s.roll===k))s.roll=rolls[0][0];
     const daily=s.attendance==='daily';
@@ -131,7 +136,7 @@ const study = (() => {
     return countTiles([['Attendance',st.rate,'blue'],['Present',st.present,'green'],['Late',st.late],['Absent',st.absent,'red'],['Excused',st.excused],...(count!=null?[['Unmarked',count-st.count]]:[])]);
   }
   function dailyRegister(people,title) {
-    const map=dayIndex(), writable=can(s.roll);
+    const map=dayIndex(), writable=writableRegister();
     const records=people.map(p=>map.get(p.id)).filter(Boolean);
     outputData(title,[['Name','ID','Date','Status','Reason'],...people.map(x=>[x.name,x.code,s.date,map.get(x.id)?.status||'Unmarked',map.get(x.id)?.reason||''])],fmtDate(s.date));
     const lines=people.map((x,i)=>{
@@ -142,8 +147,9 @@ const study = (() => {
       `<input aria-label="Reason for ${esc(x.name)}" class="st-reason" name="reason${i}" value="${esc(r?.reason||'')}" maxlength="140" ${status==='Excused'?'required':''} placeholder="${status==='Excused'?'Required':'Optional'}">`]);
     });
     const saveBtn=writable?submit('Save attendance'):'';
-    const open=DeviceUI.available(s.roll,s.classId,s.date)?action('open-checkin','Open check-in','CalendarCheck'):'';
+    const open=writable&&DeviceUI.available(s.roll,s.classId,s.date)?action('open-checkin','Open check-in','CalendarCheck'):'';
     const buttons=writable?open+(people.length>records.length?action('mark','Mark remaining present','CheckCheck'):'')+saveBtn:'';
+    if(!writable)return '<div class="panel pad muted">View only. Only the administrator or the assigned class teacher can mark learner attendance.</div>'+attendanceTiles(records,people.length)+section(title,table(['Name','Status','Reason or note'],lines));
     return `<form data-study-form="daily" class="stack"><div id="st-counts">${attendanceTiles(records,people.length)}</div>
      ${section(title,table(['Name','Status','Reason or note'],lines)+(writable?'<div class="pad bar between"><span class="muted small">Late arrivals count towards attendance. Excused absences need a reason.</span>'+saveBtn+'</div>':''),buttons)}</form>`;
   }
@@ -158,6 +164,7 @@ const study = (() => {
     $('#st-counts').innerHTML=attendanceTiles(fields.filter(f=>f.value).map(f=>({status:f.value})),fields.length);
   }
   async function saveRegister(values) {
+    if(!writableRegister())return toast('This register is read-only.');
     if (s.date>today()) return toast('Attendance dates cannot be in the future.');
     const map=dayIndex(), changes=[];
     for (const [i,p] of rollRoster().entries()){
@@ -604,7 +611,7 @@ const study = (() => {
     const rows=classes.map(c=>[recordName(c),c.levelName||'—',c.stream||'—',
       c.teacherId?teacherName(c.teacherId):'Unassigned',db.students.filter(p=>p.classId===c.id&&p.status==='Active').length]);
     outputData('Class teachers',[headers,...rows],periodLabel());
-    return section('Class teachers',examInfo('The assigned class teacher can print class reports. Subject permissions are managed separately under Settings.')+
+    return section('Class teachers',examInfo('The assigned class teacher can mark learner attendance and print class reports. Subject permissions are managed separately under Settings.')+
       table([...headers,...(edit?['Assignment']:[])],rows.map((fields,i)=>row([...fields.map(esc),...(edit?[action('study-class','Edit class','Pencil','small',classes[i].id)]:[])]))));
   }
   function academicsPage(){
@@ -1675,6 +1682,7 @@ const study = (() => {
       return;
     }
     if(key==='study-class'&&s.academic==='classTeachers'&&leaders()&&availableClasses().some(c=>c.id===id)&&can('classes'))return editRecord('classes',id);
+    if((key==='open-checkin'||key==='mark')&&!writableRegister())return;
     if(key==='open-checkin'&&route==='attendance'&&s.attendance==='daily'){
       const {roll,classId,date}=s, account=user.id, version=scopeVersion;
       return DeviceUI.share(roll,classId,date,async()=>{
@@ -3370,7 +3378,7 @@ function focusPanel(r){
  const text=attendance?(marked?num(attended)+' of '+num(marked)+' students attended today, including '+num(r.late)+' late arrival'+(r.late===1?'':'s')+'.':'No attendance recorded today. Open the register to check your class.'):esc(school.motto);
  const stats=attendance?[[r.present,'Present'],[r.late,'Late'],[r.absent,'Absent'],...(r.excused?[[r.excused,'Excused']]:[])]:[];
  const work=hasPage('reports')?action('go:reports','View reports','','outlinebtn'):hasPage('classes')?action('go:classes','Classes','','outlinebtn'):'';
- const first=attendance?action('go:attendance',marked?'View register':'Take attendance','','whitebtn'):hasPage('campus')?action('go:campus','Operations','','whitebtn'):action('go:settings','Settings','','whitebtn');
+ const first=attendance?action('go:attendance',marked||!can('attendance')?'View register':'Take attendance','','whitebtn'):hasPage('campus')?action('go:campus','Operations','','whitebtn'):action('go:settings','Settings','','whitebtn');
  return `<section class="focuscard${attendance?'':' simplefocus'}">
  <div class="focuscopy"><div class="liveday"><i></i>${esc(school.term)} · ${esc(school.year)}</div>
  <h2>Today <em>at</em><br> Angeda Stars</h2><p>${text}</p>

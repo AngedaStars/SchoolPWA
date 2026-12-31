@@ -43,6 +43,7 @@ function byId(kind,id){
 let seenNotices = [];
 let db=blank(), user=null, mode='', rights=[], readable=[], busy=false, route='home', routeParams={}, lastInput=Date.now(), activityTimer, menuAction=null;
 const can = k=> !!user&&mode==='cloud'&&rights.includes(k);
+const canRegisterClass=id=>can('attendance')&&(user.role==='admin'||(user.role==='teacher'&&Array.isArray(user.registerClassIds)&&user.registerClassIds.includes(id)));
 const sees = k=> !!user&&mode==='cloud'&&readable.includes(k);
 const family = ()=>['parent','learner'].includes(user?.role);
 ICONS.Fingerprint='<path d="M4 5.7a10.8 10.8 0 0 1 16 .1M1.8 13C2 8.1 6.5 5 12 5s10.1 3.8 10.2 9M5.2 16.7c.7-1.4.2-3.9 1.2-5.6a6.4 6.4 0 0 1 11.8 2.6c.2 1.8.6 3.3 1.5 4.6M7.6 20a14 14 0 0 0 1.5-5.6c0-3.8 5.7-3.8 5.7-.1 0 2 .5 4.2 1.8 6M12 14.9c0 2.4-.5 4.9-1.5 7.1"/>';
@@ -1116,7 +1117,7 @@ const DeviceUI=(()=>{
     catch{return true;}
   }
   const available=(kind,cls,date)=>eligible()&&can(kind)&&date===today()&&
-    (kind==='staffattendance'||(kind==='attendance'&&!!byId('classes',cls)&&!sampleRow(byId('classes',cls))));
+    (kind==='staffattendance'||(kind==='attendance'&&canRegisterClass(cls)&&!!byId('classes',cls)&&!sampleRow(byId('classes',cls))));
   const alertText='<p data-device-error role="alert" class="loginMessage pad" hidden></p>';
   function screen(title,body){
     const owner=user;
