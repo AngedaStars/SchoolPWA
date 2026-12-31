@@ -1680,6 +1680,126 @@ function watchPortalUpdates(){
    setInterval(check,600000);
  }).catch(()=>{console.warn('App updates unavailable')});
 }
+// School-local dates, independent of the device's selected time zone.
+function newYearWindow(now){
+ const day=isoDay(now);
+ if(!/^\d{4}-01-0[123]$/.test(day))return null;
+ const year=day.slice(0,4);
+ return {year,remaining:Date.parse(year+'-01-04T00:00:00+03:00')-now.getTime()}
+}
+function angedaFireworks(canvas){
+ const ctx=canvas.getContext('2d',{alpha:true});
+ if(!ctx)return ()=>{};
+ let width,height,scale,frame,begin=performance.now();
+ const colors=['255,197,84','255,235,167','255,144,162','255,248,221'];
+ const bursts=[
+   [.17,.24,.10,0],[.83,.19,.46,2],[.76,.79,1.02,0],[.10,.69,1.46,3],
+   [.59,.10,1.98,1],[.89,.51,2.52,2],[.23,.82,2.95,0],[.12,.31,3.42,2],[.82,.23,3.72,1]
+ ].map(([x,y,at,hue],i)=>({
+   x,y,at,hue,stars:Array.from({length:72},(_,j)=>{
+    const angle=j*2.4+i, speed=.42+.62*Math.sqrt(Math.random());
+    return {vx:Math.cos(angle)*speed,vy:Math.sin(angle)*speed,life:.84+Math.random()*.83,
+      shade:colors[j%5===0?3:hue],phase:Math.random()*6.28}
+   })
+ }));
+ const dust=Array.from({length:75},()=>[Math.random(),Math.random(),Math.random()*6.28]);
+ function size(){
+  width=canvas.clientWidth;height=canvas.clientHeight;
+  const dpr=Math.min(devicePixelRatio||1,1.75,Math.sqrt(2600000/Math.max(1,width*height)));
+  canvas.width=Math.round(width*dpr);canvas.height=Math.round(height*dpr);
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  scale=Math.min(230,width*.245,height*.245)
+ }
+ function halo(x,y,r,c,alpha){
+  const glow=ctx.createRadialGradient(x,y,0,x,y,r);
+  glow.addColorStop(0,'rgba('+c+','+alpha+')');glow.addColorStop(1,'rgba('+c+',0)');
+  ctx.fillStyle=glow;ctx.fillRect(x-r,y-r,2*r,2*r)
+ }
+ function draw(time){
+  const t=Math.max(0,(time-begin)/1000);
+  ctx.clearRect(0,0,width,height);ctx.globalCompositeOperation='lighter';
+  ctx.lineCap='round';
+  for(const [x,y,p] of dust){
+   ctx.fillStyle='rgba(255,216,151,'+(.34+.24*Math.sin(p+t*2))+')';
+   ctx.fillRect(x*width,(y*height+height-t*6)%height,1.6,1.6)
+  }
+  for(const b of bursts){
+   const age=t-b.at,x=b.x*width,y=b.y*height;
+   if(age<-.56||age>1.7)continue;
+   if(age<0){
+    const py=y+scale*(.3*-age+4*age*age);
+    halo(x,py,8,colors[b.hue],.7);
+    ctx.fillStyle='#ffeab7';ctx.fillRect(x-1,py,2,9);continue
+   }
+   halo(x,y,scale*(.25+age*.6),colors[b.hue],.46*Math.exp(-5*age));
+   const q=Math.max(0,age-.145),r=scale*(1-Math.exp(-2.55*age)),r0=scale*(1-Math.exp(-2.55*q));
+   const fall=scale*.21*age*age,tail=scale*.21*q*q;
+   for(const star of b.stars){
+    if(age>=star.life)continue;
+    const opacity=Math.min(1,(star.life-age)*1.65)*(.8+.2*Math.sin(age*12+star.phase));
+    const px=x+star.vx*r,py=y+star.vy*r+fall;
+    const tx=x+star.vx*r0,ty=y+star.vy*r0+tail;
+    ctx.strokeStyle='rgba('+star.shade+','+opacity*.23+')';ctx.lineWidth=1;
+    ctx.beginPath();ctx.moveTo(x+star.vx*r0*.72,y+star.vy*r0*.72+tail*.7);ctx.lineTo(tx,ty);ctx.stroke();
+    ctx.strokeStyle='rgba('+star.shade+','+opacity*.88+')';ctx.lineWidth=1.45;
+    ctx.beginPath();ctx.moveTo(tx,ty);ctx.lineTo(px,py);ctx.stroke();
+    if(star.phase<2.4)halo(px,py,5,star.shade,opacity*.46);
+    ctx.fillStyle='rgba('+star.shade+','+opacity+')';ctx.fillRect(px-1,py-1,2,2)
+   }
+  }
+  if(t<5.2)frame=requestAnimationFrame(draw)
+ }
+ size();window.addEventListener('resize',size);frame=requestAnimationFrame(draw);
+ return ()=>{cancelAnimationFrame(frame);window.removeEventListener('resize',size)}
+}
+function installNewYearWelcome(initial=true){
+ let dismiss=null;
+ function open(){
+  const season=newYearWindow(new Date());
+  if(!season||season.remaining<=0||document.hidden||dismiss||busy||document.querySelector('dialog[open], [data-study-form][data-edited]'))return;
+  const welcome=document.createElement('dialog');
+  if(typeof welcome.showModal!=='function')return;
+  welcome.className='starWelcome';
+  welcome.setAttribute('aria-labelledby','starGreeting');
+  welcome.setAttribute('aria-describedby','starWish');
+  welcome.innerHTML=`<canvas aria-hidden="true"></canvas>
+   <div class="starMessage">
+    <img src="${CREST}" width="78" height="78" alt="">
+    <div class="starSchool">Angeda Stars <span>Nursery &amp; Primary School</span></div>
+    <div class="yearRule" aria-hidden="true">✦</div>
+    <h1 id="starGreeting">Happy New Year!<span>${season.year}</span></h1>
+    <p id="starWish">To our Angeda Stars family, we wish you a year filled with joy, friendship and discovery.</p>
+    <button type="button">Continue <span aria-hidden="true">→</span></button>
+   </div>`;
+  document.body.append(welcome);
+  let stop=()=>{},timer,fade;
+  function close(){
+   if(!welcome.isConnected)return;
+   clearTimeout(timer);clearTimeout(fade);stop();
+   if(welcome.open)welcome.close();
+   welcome.remove();dismiss=null
+  }
+  try{
+   welcome.showModal();dismiss=close;
+   welcome.addEventListener('click',close);
+   welcome.addEventListener('close',close,{once:true});
+   welcome.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape'){e.preventDefault();close()}});
+   const duration=Math.min(5200,season.remaining);
+   timer=setTimeout(close,duration);
+   if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
+    fade=setTimeout(()=>welcome.classList.add('leaving'),Math.max(0,duration-400));
+    stop=angedaFireworks(welcome.querySelector('canvas'))
+   }
+  }catch{close()}
+ }
+ document.addEventListener('visibilitychange',()=>{
+  if(document.hidden)dismiss?.();
+  else if(!document.activeElement?.matches('input,textarea,select,[contenteditable=true]'))open()
+ });
+ window.addEventListener('pagehide',()=>dismiss?.());
+ if(initial)open()
+}
+
 async function init(){
  let framed=false;
  try{framed=window.top!==window.self}catch{framed=true}
@@ -1697,5 +1817,6 @@ async function init(){
  let exit='';
  try{const state=sessionStorage.getItem(exitKey());sessionStorage.removeItem(exitKey());exit=state==='idle'?'Signed out after 20 minutes of inactivity.':state==='out'?'You have signed out.':state==='factor-off'?'Two-step verification is off. Sign in with your usual password.':''}catch{}
  loginScreen(PhoneAlerts.pending()?'Sign in to open the school noticeboard.':exit);
+ installNewYearWelcome(!exit);
 }
 init().catch(()=>{loginScreen('Please reload to open the school portal.')});
