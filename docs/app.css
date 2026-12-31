@@ -1136,3 +1136,13 @@ img.avatar{object-fit:cover}
 .assignment select{width:100%;font-weight:600;color:#751a38}
 .assignment small:not(:empty){display:block;margin-top:5px;color:#834106;line-height:1.4}
 #assignmentForm{min-width:0}
+#periodDate{width:auto;max-width:155px}
+.periodMonth{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px}
+.periodMonth strong{background:#751a38;color:white;text-align:center;border-radius:7px;padding:8px 0;font-size:12px}
+.calendarDay{display:flex;flex-direction:column;align-items:flex-start;gap:5px;min-width:0;min-height:85px;border:1px solid #e6d8dc;border-radius:9px;padding:8px;background:white;color:#751a38;font:inherit}
+button.calendarDay{cursor:pointer}
+.calendarDay.isToday,.calendarDay:hover{background:#fff4dc;border-color:#b68020}
+.calendarDay span{background:#f8eaf0;padding:3px 6px;border-radius:5px;font-size:12px}
+.calendarDay em{font-style:normal}
+.nextPeriod{background:#fff5df;border-left:4px solid #c69435;border-radius:9px;padding:12px;color:#651532;line-height:1.6}
+@media(max-width:800px){.calendarDay{padding:4px 2px;align-items:center;min-height:63px}.calendarDay em,.calendarDay small{display:none}.periodMonth{gap:2px}.periodMonth strong{font-size:10px}#upperBoard .bar{flex-wrap:wrap}}
