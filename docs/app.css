@@ -1025,3 +1025,15 @@ body.school-open #view{padding-bottom:max(86px,var(--edge))}
 }
 @media(max-width:420px){.entry .gfoot{padding-bottom:60px}}
 @media print{#star-chat,#star-launch{display:none!important}}
+
+/* Keep the registration and password steps in the same dialog. */
+#recordform[hidden],#accountSetupForm[hidden],.recordAccess[hidden],.recordAccess [hidden]{display:none!important}
+.recordAccess{margin-top:18px;gap:12px;border:1px solid var(--line);border-top:3px solid var(--wine,#832043)}
+.recordAccess .accountSetup{min-width:0;padding:0;margin:0;border:0;gap:13px}
+.recordAccess .accountIntro{overflow-wrap:anywhere}
+.recordAccess .identityCheck{flex-direction:row;align-items:flex-start}
+.recordAccess .accessChoices{max-height:240px;overflow:auto;overscroll-behavior:contain;padding:4px 12px;border:1px solid var(--line);border-radius:10px;margin-top:8px}
+.recordAccess .accessChoices>div+div{border-top:1px solid var(--line)}
+.recordAccess .accessSubjects{padding:0 0 8px 24px}
+.recordAccess .accessChoices label{padding:7px 0;overflow-wrap:anywhere}
+.recordAccess .issueError:empty{display:none}

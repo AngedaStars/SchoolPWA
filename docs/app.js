@@ -288,7 +288,7 @@ function startCloud(pkg,page='home',params={}){
  lastBoardSync=Date.now();boardDay=today();scopeVersion++;scopeRows(assemble(pkg.data));lastInput=Date.now();go(page,params);
 }
 function commitError(message){toast(message);return false}
-async function commit(changes,message='Saved'){
+async function commit(changes,message='Saved',keepDialog=false){
  if(busy||!user||mode!=='cloud')return false;
  if(!changes.length){closeModal();return true}
  busy=true;document.body.classList.add('saving');
@@ -312,7 +312,7 @@ async function commit(changes,message='Saved'){
    const arr=next[kind], idx=arr.findIndex(r=>r.id===record.id);
    if(remove){if(idx>=0)arr.splice(idx,1)}else if(idx<0)arr.push(results[i]);else arr[idx]=results[i];
   });
-  scopeRows(next);closeModal();render();if(message)toast(message);return true
+  scopeRows(next);if(!keepDialog)closeModal();render();if(message)toast(message);return true
  }catch(e){return commitError(e.message)}finally{busy=false;document.body.classList.remove('saving')}
 }
 const save=(kind,record,message)=>commit([{kind,record}],message);
@@ -1512,6 +1512,7 @@ async function dispatch(code){
  case 'pay':Finance.payment();break;
  case 'report':studyReport(a);break;
  case 'statement':Finance.statement(a);break;
+ case 'record-account':await recordAccount(a,b);break;
  case 'guardian':editRecord('parents','',{studentId:a});break;
  case 'message':editRecord('messages','',{studentId:a});break;
  case 'admissionprint':printAdmission(a);break;

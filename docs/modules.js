@@ -3804,15 +3804,215 @@ function nextCode(k){
  const nums=db[k].map(x=>x.code?.startsWith(stem)?parseInt(x.code.slice(stem.length))||0:0);
  return stem+String(Math.max(k==='students'?1000:0,...nums)+1).padStart(3,'0')
 }
+// Account setup uses the same member service as password administration.
+// Only record fields enter the register. Credentials stay in the password step.
+const registrationRoles={teachers:'teacher',students:'learner',parents:'parent'};
+function registrationAllowed(k,r){
+ if(!canSetMemberLogin()||!registrationRoles[k]||!can(k)||!r||sampleRow(r))return false;
+ if(k==='teachers')return r.role==='Teacher'&&r.status==='Active';
+ if(k==='students')return r.status==='Active'&&!sampleRow(byId('classes',r.classId));
+ const child=byId('students',r.studentId);
+ return !!child&&!sampleRow(child);
+}
+function registrationPanel(k,r,existing=false){
+ if(!canSetMemberLogin()||!registrationRoles[k]||!can(k)||sampleRow(r))return '';
+ const student=k==='students',teacher=k==='teachers';
+ const label=student?'learner':teacher?'teacher':'parent';
+ const classes=teacher?db.classes.filter(c=>!sampleRow(c)).sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true})):[];
+ const teacherFields=teacher?'<div><h3>Assigned classes</h3><p class="small muted">Choose at least one class. Select the subjects this teacher may mark in each class.</p><div class="accessChoices">'+
+   (classes.map(c=>'<div><label class="identityCheck"><input type="checkbox" name="accessClass" value="'+esc(c.id)+'">'+esc(c.name)+'</label><div class="accessSubjects" hidden></div></div>').join('')||'<p>Add a class before setting up teacher access.</p>')+'</div></div>':'';
+ const person=student?'<label>Learner account email<input required type="email" name="learnerEmail" maxlength="254" autocomplete="off" placeholder="Unique email for this learner"></label>'+
+   '<p class="muted small">Use a separate, verified email for account setup. The learner signs in with their Student ID and password. Guardian contact details stay separate.</p>':
+   '<p class="muted small">'+(existing?'Account email · '+esc(r.email||'Add an email to the record first.'):'The email on this record must belong to the person receiving access.')+'</p>'+
+   memberLoginFields({loginId:teacher?r.code||'':''},true);
+ return '<section class="recordAccess issueLogin panel pad stack">'+
+   (existing?'<h3>Create '+label+' account</h3>':'<label class="identityCheck"><input name="createLogin" type="checkbox" checked><strong>Create '+label+' account</strong></label>')+
+   '<div class="accountIntro small muted" role="status"></div>'+
+   '<fieldset class="accountSetup stack">'+person+teacherFields+
+   '<label class="identityCheck"><input type="checkbox" name="accessMfa">Require an authenticator at sign-in</label>'+
+   '<p class="small muted">On the next screen, review access and generate or choose the initial password.</p></fieldset></section>';
+}
+function connectRegistration(form,k,r,existing=false){
+ const panel=form.querySelector('.recordAccess');
+ if(!panel)return;
+ const fields=panel.querySelector('.accountSetup'),toggle=panel.querySelector('[name=createLogin]');
+ const submit=form.querySelector('button[type=submit]'),plain=submit.innerHTML;
+ const field=key=>form.elements.namedItem(key);
+ const value=key=>existing?r[key]:field(key)?.value;
+ let customId=false;
+ function sync(){
+   const eligible=k==='teachers'?value('role')==='Teacher'&&value('status')==='Active':
+     k==='students'?value('status')==='Active'&&!sampleRow(byId('classes',value('classId'))):
+     !sampleRow(byId('students',value('studentId')));
+   const enabled=eligible&&(!toggle||toggle.checked);
+   panel.hidden=!eligible;
+   if(toggle)toggle.disabled=!eligible;
+   fields.disabled=!enabled;fields.hidden=!enabled;
+   if(!existing&&k!=='students')field('email').required=enabled;
+   if(k==='teachers'&&!customId)field('loginId').value=value('code')||'';
+   const child=k==='parents'?byId('students',value('studentId')):null;
+   panel.querySelector('.accountIntro').textContent=!enabled?'Save the record without creating a login.':
+     k==='students'?'Student ID · '+(value('code')||'Enter a Student ID above'):
+     k==='teachers'?'Teacher access uses the staff ID unless you choose another sign-in ID.':
+     child?'Parent access for '+child.name+' · '+child.code:'Select the child to link to this parent.';
+   submit.innerHTML=enabled?icon('KeyRound',17)+'Review account':plain;
+ }
+ form.addEventListener('input',e=>{
+   if(e.target.name==='loginId')customId=true;
+   if(e.target.name==='code')sync();
+ });
+ form.addEventListener('change',e=>{
+   if(e.target.name==='accessClass'){
+     const input=e.target,c=byId('classes',input.value),box=input.closest('div').querySelector('.accessSubjects');
+     box.hidden=!input.checked;
+     if(!input.checked||!c||sampleRow(c)){box.replaceChildren();return}
+     const options=[...new Set(String(c.subjects||'').split(',').map(t=>t.trim()).filter(t=>t&&t!=='*'))];
+     box.innerHTML=options.map(t=>'<label class="identityCheck"><input type="checkbox" name="accessSubject" value="'+esc('@'+c.id+'/'+t)+'">'+esc(t)+'</label>').join('')||
+       '<p class="small muted">This class has no subjects yet. Mark entry is unavailable.</p>';
+   }else if(['role','status','classId','studentId','createLogin','code'].includes(e.target.name))sync();
+ });
+ sync();
+}
+function registrationMember(k,item,form){
+ if(!registrationAllowed(k,item))throw Error('Check the active record and linked class or child before creating an account.');
+ const role=registrationRoles[k],learner=role==='learner',teacher=role==='teacher';
+ const email=String(learner?form.elements.learnerEmail.value:item.email||'').trim().toLowerCase();
+ if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)||email.length>254)throw Error('Enter a valid, verified account email.');
+ if(learner&&email===String(item.email||'').trim().toLowerCase())throw Error('Use the learner’s own email, separate from the guardian email.');
+ if(!item.name.trim()||Array.from(item.name.trim()).length>100)throw Error('The account name must be between 1 and 100 characters.');
+ if(learner&&(!/^[a-z0-9][a-z0-9./_-]{0,79}$/i.test(item.code)||normalMemberPhone(item.code)))throw Error('Check the Student ID. Use letters or digits, dots, slashes, dashes or underscores and avoid phone numbers.');
+ const member={role,name:item.name.trim(),email,studentIds:learner?[item.id]:teacher?[]:[item.studentId],classIds:[],subjects:[],requireMfa:form.elements.accessMfa.checked};
+ if(!learner){
+   const login=readMemberLogin(form,true);
+   if(!login)return null;
+   Object.assign(member,login);
+   if(login.loginId&&db.students.some(p=>p.code?.toLowerCase()===login.loginId.toLowerCase()))throw Error('This ID belongs to a student. Choose a different school ID.');
+ }
+ if(teacher){
+   if(db.teachers.some(t=>t.id!==item.id&&!sampleRow(t)&&t.email?.trim().toLowerCase()===email))throw Error('Another staff record has that email. Check the staff directory first.');
+   const chosen=n=>Array.from(form.querySelectorAll('input[name="'+n+'"]:checked'),x=>x.value);
+   member.classIds=chosen('accessClass');
+   if(!member.classIds.length)throw Error('Choose at least one class for this teacher.');
+   const valid=new Set();
+   for(const cid of member.classIds){
+     const c=byId('classes',cid);
+     if(!c||sampleRow(c))throw Error('Choose a registered school class.');
+     for(const t of String(c.subjects||'').split(',').map(v=>v.trim()).filter(v=>v&&v!=='*'))valid.add('@'+cid+'/'+t);
+   }
+   member.subjects=chosen('accessSubject').map(s=>{
+     if(!valid.has(s)||s.length>300)throw Error('Review the assigned subjects.');
+     const subject=s.slice(s.indexOf('/')+1);
+     return member.classIds.length===1&&!subject.startsWith('@')?subject:s;
+   });
+ }
+ return member;
+}
+function registrationSummary(m,item){
+ const facts=[['Name',m.name],['Account email',m.email],['Access',({learner:'Learner',teacher:'Teacher',parent:'Parent or guardian'})[m.role]]];
+ if(m.role==='learner')facts.push(['Student ID',item.code],['Class',classNameOf(item.classId)]);
+ else facts.push(['Sign-in ID',m.loginId||'Assigned automatically'],['Sign-in phone',m.loginPhone||'None']);
+ if(m.role==='parent'){
+   const s=byId('students',m.studentIds[0]);
+   facts.push(['Linked child',[s.name,s.code,classNameOf(s.classId)].join(' · ')],['Relationship',item.relationship]);
+ }
+ if(m.role==='teacher'){
+   for(const cid of m.classIds){
+     const prefix='@'+cid+'/';
+     const subjects=m.subjects.filter(v=>v.startsWith(prefix)||!v.startsWith('@')).map(v=>v.startsWith(prefix)?v.slice(prefix.length):v);
+     facts.push([classNameOf(cid),subjects.join(', ')||'No mark entry']);
+   }
+ }
+ facts.push(['Authenticator',m.requireMfa?'Required':'Optional']);
+ return '<div class="panel pad stack loginIdentity">'+facts.map(([key,val])=>'<div class="bar between"><span class="small muted">'+esc(key)+'</span><strong>'+esc(val)+'</strong></div>').join('')+'</div>';
+}
+function registrationReview(form,k,item,changes){
+ const owner=user,m=registrationMember(k,item,form);
+ if(!m)return;
+ const root=document.createElement('div'),heading=$('#modaltitle'),original=heading.textContent;
+ root.className='stack';form.after(root);form.hidden=true;
+ heading.textContent='Review school account';
+ let saved=!changes,stage='review';
+ const back=()=>{
+   if(saved&&changes){closeModal();return}
+   heading.textContent=original;root.remove();form.hidden=false;
+   form.querySelector('button[type=submit]').focus();
+ };
+ const flow={
+   get stage(){return stage},
+   newRecord:!!changes,
+   async prepare(current){
+     if(!current()||owner!==user||!registrationAllowed(k,item))throw Error('Reopen the record to check your access.');
+     const list=await Cloud.members('list');
+     if(!current()||!registrationAllowed(k,item))return false;
+     if(!Array.isArray(list))throw Error('Could not check existing accounts. Refresh and try again.');
+     const signId=(m.role==='learner'?item.code:m.loginId||'').toLowerCase();
+     if(list.some(a=>a.email?.toLowerCase()===m.email||m.role==='learner'&&a.role==='learner'&&a.studentIds?.includes(item.id)))
+       throw Error('This person or email already has an account. Review the existing access before making any changes.');
+     if(list.some(a=>signId&&a.loginId?.toLowerCase()===signId||m.loginPhone&&a.loginPhone===m.loginPhone))
+       throw Error('This sign-in ID or phone is already assigned. Choose another or leave the optional phone blank.');
+     if(!saved){
+       if(byId(k,item.id))throw Error('This record has already been saved. Open its account details instead.');
+       stage='saving';
+       if(!await commit(changes,'',true))return false;
+       saved=true;
+     }
+     stage='saved';
+     const record=byId(k,item.id);
+     if(!current()||!registrationAllowed(k,record)||record.name!==item.name||
+         (k==='students'?record.code!==item.code||record.classId!==item.classId:record.email?.trim().toLowerCase()!==m.email)||
+         (k==='parents'&&record.studentId!==m.studentIds[0]))return false;
+     stage='creating';
+     return true;
+   }
+ };
+ issuePassword(root,m,true,false,registrationSummary(m,item),back,()=>{closeModal();toast('School account created.')},flow);
+}
+async function recordAccount(k,id){
+ const item=byId(k,id),owner=user;
+ if(!registrationAllowed(k,item))return;
+ if(k!=='students'&&!item.email?.trim())return toast('Edit this record and add a verified email first.');
+ modal('School account','<p id="accountLookup" role="status">Checking for an existing account…</p>');
+ const box=$('#accountLookup'),current=()=>user===owner&&box.isConnected&&$('#dialog').open&&registrationAllowed(k,item);
+ let accounts;
+ try{
+   accounts=await Cloud.members('list');
+   if(!Array.isArray(accounts))throw Error();
+ }catch{
+   if(current())box.textContent='Could not check account status. Reopen this record when connected.';
+   return;
+ }
+ if(!current())return;
+ const existing=accounts.find(a=>k==='students'?a.role==='learner'&&a.studentIds?.includes(id):
+   a.email?.trim().toLowerCase()===item.email.trim().toLowerCase());
+ if(existing){
+   if(existing.role!==registrationRoles[k]||k==='parents'&&!existing.studentIds?.includes(item.studentId)){
+     box.textContent='This email already has an account with different access. Review its existing links in Manage access before making changes.';
+     return;
+   }
+   const state=existing.blocked?'Sign-in blocked':existing.enabled?'Active':'Suspended';
+   modal('School account','<section class="stack"><strong>'+esc(item.name)+'</strong><p>'+esc(state)+' · '+esc(existing.email)+'</p>'+memberLoginText(existing)+
+     '<p class="small muted">This account already exists. Use Manage access for password resets or changes to access.</p><div class="actions">'+action('close','Done')+'</div></section>');
+   return;
+ }
+ modal('School account','<form class="stack" id="accountSetupForm"><strong>'+esc(item.name)+'</strong>'+registrationPanel(k,item,true)+footer('Review account')+'</form>',true);
+ const form=$('#accountSetupForm');connectRegistration(form,k,item,true);
+ form.onsubmit=e=>{
+   e.preventDefault();
+   try{registrationReview(form,k,item,null)}catch(err){toast(err.message)}
+ };
+}
+
 function editRecord(k,id,prefill={},application=null){
  if(id?!campusCanEdit(k,byId(k,id)):!campusCanAdd(k))return;
  const old=byId(k,id);
  if((k==='students'||k==='admissions')&&!db.classes.some(c=>!canManageSamples()||sampleRow(c)===sampleRow(old))){confirmDo('Create a class first','Each student needs a class. Create your classes and then return to the register.',()=>go('classes'),'Open classes');return}
  const r={...(k==='settings'?config():{}),...(['students','teachers'].includes(k)&&!id?{code:nextCode(k)}:{}),...prefill,...old};
  const formName=forms[k][1];
- modal((id?'Edit ':k==='messages'?'New ':'Add ')+formName,'<form id="recordform"><div class="formgrid">'+inputFields(k,r)+(k==='notices'?PhoneAlerts.scopeChoices(r):'')+'</div>'+footer(k==='messages'?'Send to inbox':application?'Admit student':'Save '+formName)+'</form>',fieldList(k).length>5);
+ const signup=!id?registrationPanel(k,r):'';
+ modal((id?'Edit ':k==='messages'?'New ':'Add ')+formName,'<form id="recordform"><div class="formgrid">'+inputFields(k,r)+(k==='notices'?PhoneAlerts.scopeChoices(r):'')+'</div>'+signup+footer(k==='messages'?'Send to inbox':application?'Admit student':'Save '+formName)+'</form>',fieldList(k).length>5);
  if(k==='events')connectEventFields($('#recordform'),r);
  CampusOps.connect(k,r,$('#recordform'));
+ if(signup)connectRegistration($('#recordform'),k,r);
  if(old)connectPortrait(k,old);
  $('#recordform').onsubmit=async e=>{
   e.preventDefault();const form=e.currentTarget, fd=new FormData(form),item={...old,id:id||r.id||uid()};
@@ -3851,7 +4051,8 @@ function editRecord(k,id,prefill={},application=null){
    }
    if(k==='students'&&old&&(item.status!==old.status||item.classId!==old.classId))changes.push({kind:'conduct',record:{id:uid(),studentId:item.id,date:today(),type:'Status change',details:classNameOf(old.classId)+' · '+old.status+' → '+classNameOf(item.classId)+' · '+item.status}});
    if(!old&&listView.tab===k){listView.q='';listView.idx=0;listView.filters={}}
-   if(form.isConnected){
+   if(form.isConnected&&!form.hidden){
+    if(signup&&fd.has('createLogin'))return registrationReview(form,k,item,changes);
     const saved=await commit(changes,k==='messages'?'Message posted in the family inbox':application?'Student admitted':'Saved successfully');
     if(saved&&k==='notices'&&user?.role==='admin')viewRecord(k,item.id)
    }
@@ -4036,6 +4237,7 @@ function viewRecord(k,id,checked=false){
  }
  if(k==='notices'||k==='messages')links+='<a class="btn" href="mailto:?subject='+encodeURIComponent(r.title||'Angeda Stars')+'&body='+encodeURIComponent(r.details)+'">Draft email</a>';
  links+=CampusOps.controls(k,r,vals);
+ if(registrationAllowed(k,r))links+=action('record-account:'+t,'Set up account','KeyRound');
  if(campusCanEdit(k,r))links+=action('edit:'+t,'Edit','Pencil');
  const details=printing=>'<div class="bar">'+(r.name?avatar(r):'')+'<h3>'+esc(title)+'</h3>'+'</div>'+(printing?'':portraitSlot(k,r))+facts(vals);
  modal(forms[k][0],'<div id="recorddetails">'+details(false)+'</div><div class="actions">'+links+action('printrow','Print','Printer')+'</div>',vals.length>6);
@@ -4200,14 +4402,14 @@ function mayIssuePassword(r){
  return mode==='cloud'&&user?.role==='admin'&&!user.isSample&&!!r?.enabled&&!r.blocked&&
   r.id!==user.id&&!['admin','director'].includes(r.role)&&!!r.email;
 }
-function issuePassword(root,r,create,sample,summary,back,refresh){
+function issuePassword(root,r,create,sample,summary,back,refresh,registration=null){
  const owner=user, dialog=$('#dialog');
  const allowed=()=>mode==='cloud'&&owner===user&&user?.role==='admin'&&!user.isSample&&
   root.isConnected&&dialog.open&&(create?!['admin','director'].includes(r.role):mayIssuePassword(r));
  if(!allowed())return;
- const call=create?'create-member':'reset-password',title=create?'Create member':'Reset password';
+ const call=create?'create-member':'reset-password',title=registration?(registration.newRecord?'Save and create account':'Create account'):create?'Create member':'Reset password';
  const min=['teacher','learner'].includes(r.role)?6:12;
- const identify=create?'I verified this person owns the email address'+(r.loginId||r.loginPhone?' and any sign-in ID or phone shown above':'')+' and checked their role and linked records.':
+ const identify=registration&&r.role==='parent'?'I verified this guardian’s identity, email, sign-in details and relationship to the selected child.':create?'I verified this person owns the email address'+(r.loginId||r.loginPhone?' and any sign-in ID or phone shown above':'')+' and checked their role and linked records.':
   'I verified the identity of the person who requested this reset and confirmed the account above.';
  root.innerHTML=`<h3>${title}</h3>${summary}
    <form class="stack issueLogin" autocomplete="off">
@@ -4259,6 +4461,11 @@ function issuePassword(root,r,create,sample,summary,back,refresh){
   clear();
   let result;
   try{
+   if(registration){
+     err.textContent='Checking the record and existing accounts…';
+     if(!await registration.prepare(connected)||!connected())throw Error('Could not confirm the saved record.');
+     err.textContent='Record saved. Creating account…';
+   }
    const request=Cloud.schoolService(call,{...fields,verified:true,password});
    password='';
    result=await request;
@@ -4266,7 +4473,7 @@ function issuePassword(root,r,create,sample,summary,back,refresh){
    if(!result?.ok||!result.password||typeof result.password!=='string'||result.role!==r.role||
       result.email?.toLowerCase()!==r.email.trim().toLowerCase())throw Error();
    root.innerHTML=`<section class="panel pad stack loginReceipt">
-    <h3>${create?'Member created':'Password reset'}</h3>
+    <h3>${registration?'School account created':create?'Member created':'Password reset'}</h3>
     <div><strong>${esc(r.name)}</strong><p>${esc(result.email)}</p>${memberLoginText(create?result:r)}</div>
     ${r.role==='learner'?'<p>Students sign in with their student ID and password. To change the ID, edit the linked student record.</p>':''}
     <p>This is the only time the school portal will show this password. Share it privately now. The member can change it anytime under Settings → Change password.</p>
@@ -4312,6 +4519,19 @@ function issuePassword(root,r,create,sample,summary,back,refresh){
    const message=error?.message;
    err.textContent=([400,401,403,409,428,429].includes(error?.status)&&typeof message==='string'&&message.length<=240)?
       message:'Could not confirm the change. Refresh the accounts before trying again. Sign out and back in if needed.';
+   if(registration){
+    const stage=registration.stage;
+    if(stage==='review'){
+      const detail=error?.status?err.textContent:message;
+      err.textContent=(detail||'Check the account details.')+(registration.newRecord?' The record has not been saved.':'');
+      return;
+    }
+    const uncertain=stage==='saving';
+    const info=uncertain?'The record save could not be confirmed. Check the register before trying again. No login was requested.':
+      'The record is saved. Account creation could not be confirmed. '+(stage==='creating'?err.textContent:'Check the saved details.')+' Reopen the saved record to check the account. Do not register the person again.';
+    root.innerHTML='<div class="panel pad stack"><h3>'+ (uncertain?'Check the register':'Record saved')+'</h3><p role="alert">'+esc(info)+'</p><div class="actions">'+action('close','Close')+'</div></div>';
+    return;
+   }
    if(conflict){
     form.querySelector('[type=submit]').hidden=true;
     const button=form.querySelector('.goBack');button.textContent='Refresh accounts';button.onclick=refresh;
@@ -4521,7 +4741,7 @@ async function memberPanel() {
       button('refresh','Refresh','small')+button('new','Grant access',self.role==='admin'?'small':'primary')+
       (self.role==='admin'?button('create','Create member','primary'):'')+'</div></div>'+
       '<input type="search" id="memberSearch" aria-label="Find account" placeholder="Search by name, email'+(canSetMemberLogin()?', ID, phone':'')+' or role" value="'+esc(query)+'">'+
-      '<div id="memberList"></div><p class="muted small">'+(self.role==='admin'?'Use Create member for a new login and default password. ':'')+'Use Grant access for an existing, confirmed Supabase account. This is required for administrators and executive directors. Changing school access leaves the sign-in account intact.</p>');
+      '<div id="memberList"></div><p class="muted small">'+(self.role==='admin'?'Create teacher, learner and parent accounts on their registration forms or open a record and choose Set up account. Use Create member for other staff. ':'')+'Use Grant access for an existing, confirmed Supabase account. This is required for administrators and executive directors. Changing school access leaves the sign-in account intact.</p>');
     drawRows();
   }
   function drawRows() {
@@ -4549,7 +4769,7 @@ async function memberPanel() {
     if(record?.linked||(creating&&self.role!=='admin'))return;
     draft=record;
     const v=values||{role:'',name:'',email:'',classIds:[],subjects:[],studentIds:[],requireMfa:false};
-    const options=Object.entries(roles).filter(([key])=>!creating||!privileged(key)).map(([key,label])=>'<option value="'+key+'"'+(v.role===key?' selected':'')+'>'+esc(label)+'</option>').join('');
+    const options=Object.entries(roles).filter(([key])=>!creating||(!privileged(key)&&!['teacher','learner','parent'].includes(key))).map(([key,label])=>'<option value="'+key+'"'+(v.role===key?' selected':'')+'>'+esc(label)+'</option>').join('');
     display('<div class="bar between"><h3>'+(record?'Manage access':creating?'Create member':'Grant school access')+'</h3>'+button('list','All accounts','small')+'</div>'+
       '<form class="stack" autocomplete="off"><div class="grid2"><label>'+(creating?'Member email':'Confirmed email')+'<input type="email" required name="email" maxlength="320" value="'+esc(v.email)+'"'+(record?' readonly':'')+'></label>'+
       '<label>Display name<input name="name" required maxlength="100" value="'+esc(v.name)+'"></label></div>'+
