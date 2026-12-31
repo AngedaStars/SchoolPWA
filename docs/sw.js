@@ -1,4 +1,4 @@
-// Build b04a0ff420668e34. A live school always needs a fresh session and connection.
+// Build 672c7797b313de04. A live school always needs a fresh session and connection.
 // Clear old shell caches without navigating windows that may have unsaved forms.
 self.addEventListener('install', event=>event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate', event=>event.waitUntil((async()=>{
@@ -10,7 +10,7 @@ self.addEventListener('activate', event=>event.waitUntil((async()=>{
 
 // Only content-versioned public files may use the browser's existing HTTP cache.
 // Keep navigation fresh and never handle Supabase, form requests or private records.
-const staticFiles=["Inter.woff2?v=535be0f7e117","app.css?v=30bf2a498f3406","app.js?v=68c1366f55aefc","assistant.js?v=822f3a165f8a30","courtyard.webp?v=dea34c619ebe","front-small.webp?v=1610fdbee870","front.webp?v=dfa29590ab6f","modules.js?v=e21041696c1aae","star-assets.js?v=03033c675c0b1b","star-engine.html?v=b13c76e8245280"];
+const staticFiles=["Inter.woff2?v=535be0f7e117","app.css?v=492e1bff0f2080","app.js?v=d856a5d4e43cdc","assistant.js?v=822f3a165f8a30","courtyard.webp?v=dea34c619ebe","front-small.webp?v=1610fdbee870","front.webp?v=dfa29590ab6f","modules.js?v=6ab6dfd2e4e5c3","star-assets.js?v=03033c675c0b1b","star-engine.html?v=b13c76e8245280"];
 const assets=new Set(staticFiles.map(path=>new URL(path,self.registration.scope).href));
 self.addEventListener('fetch',event=>{
  const request=event.request;
@@ -38,6 +38,19 @@ function portalWindow(tab){
 }
 // The worker never displays remote content or navigates to a remote payload URL.
 self.addEventListener('push', event=>{
+ let message=null;
+ try{message=event.data?.json()}catch{}
+ const payload=message?.data||message;
+ if(payload?.type==='period'&&Number.isSafeInteger(payload.starts)){
+   const left=Math.ceil((payload.starts-Date.now())/60000);
+   if(left<=0||left>16)return;
+   event.waitUntil(self.registration.showNotification('Angeda Stars · Next period',{
+     body:'Your next period starts in '+left+(left===1?' minute.':' minutes.')+' Tap for your timetable.',
+     icon:new URL('icon-192.png',self.registration.scope).href,tag:'period-'+payload.starts,
+     data:{period:true},lang:'en-UG'
+   }));
+   return
+ }
  const display=self.registration.showNotification('Angeda Stars',{
    body:'New school notice. Tap to open the noticeboard.',
    icon:new URL('icon-192.png',self.registration.scope).href,
@@ -52,6 +65,7 @@ self.addEventListener('push', event=>{
  event.waitUntil(Promise.all([display,inform]))
 });
 self.addEventListener('notificationclick',event=>{
+ const period=event.notification.data?.period===true;
  event.notification.close();
  event.waitUntil((async()=>{
    const base=self.registration.scope;
@@ -60,11 +74,11 @@ self.addEventListener('notificationclick',event=>{
      if(portalWindow(tab)&&'focus' in tab){
        try{
          const focused=await tab.focus();
-         (focused||tab).postMessage({type:'angeda-open-notices'});
+         (focused||tab).postMessage({type:period?'angeda-open-period':'angeda-open-notices'});
          return
        }catch{/* Fall back to a fresh school window. */}
      }
    }
-   await self.clients.openWindow(new URL('#noticeboard',base).href);
+   await self.clients.openWindow(new URL(period?'#timetable':'#noticeboard',base).href);
  })())
 });

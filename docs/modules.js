@@ -1,5 +1,59 @@
 "use strict";
 // Class registers, marks, learning records and the weekly timetable
+// Keep the teacher's own schedule in memory only. Opening a register never starts a new timer.
+const TeacherPeriods=(()=>{
+ let owner=null,schedule=[],last=0,requested=false,termKey='';
+ const active=()=>user?.role==='teacher'&&!user.isSample&&mode==='cloud';
+ function accept(who,data,term){
+  if(!active()||who!==user||!Array.isArray(data.week))return;
+  owner=who.id;last=Date.now();termKey=term;
+  const names=new Map(data.classes.map(c=>[c.id,c.name]));
+  schedule=data.mine?data.week.filter(x=>x.teacherId===data.mine).map(x=>({...x,group:x.group||names.get(x.classId)||''})):[];
+  paint()
+ }
+ function next(rows,now,base){
+  let result=null;
+  for(const x of rows){
+   const day=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'].indexOf(x.day);
+   if(day<0)continue;
+   const delta=(day-asDate(base).getUTCDay()+7)%7;
+   let date=x.date||dateOffset(delta,base);
+   let when=Date.parse(date+'T'+x.start+':00+03:00');
+   if(!x.date&&when<=now){date=dateOffset(7,date);when+=604800000}
+   if(date.slice(0,4)!==String(x.year)||!(when>now)||result&&result.when<=when)continue;
+   result={...x,date,when}
+  }
+  return result
+ }
+ function paint(){
+  if(!active()||owner!==user.id||termKey!==config().year+'/'+config().term)return;
+  const now=Date.now(),x=next(schedule,now,today()),box=$('#nextLesson'),bar=$('#lessonReminder');
+  const minutes=x?Math.ceil((x.when-now)/60000):0;
+  const label=x?[x.subject,x.group,x.room&&x.room!==x.group?x.room:'',x.start].filter(Boolean).join(' · '):'';
+  if(box)box.innerHTML=x?'<div class="nextPeriod"><b>Next period · '+esc(x.date===today()?'Today':fmtDate(x.date))+'</b><br>'+esc(label)+'</div>':'';
+  if(bar){
+   const key=x&&minutes<=15?x.when+'/'+minutes+'/'+label:'';
+   if(bar.dataset.period!==key){
+    bar.dataset.period=key;
+    bar.innerHTML=key?'<div class="phonePrompt"><b>'+esc(label)+' · Starts in '+minutes+' min</b>'+action('go:timetable','Timetable','','btn small')+'</div>':''
+   }
+  }
+ }
+ async function tick(){
+  if(!active()){owner=null;schedule=[];last=0;return}
+  if(document.hidden)return;
+  const who=user,term=config().year+'/'+config().term;
+  if(!requested&&(owner!==who.id||term!==termKey||Date.now()-last>=60000)){
+   requested=true;
+   try{accept(who,await Cloud.secure('bells-read',{term,personal:true}),term)}catch{}finally{requested=false}
+  }
+  paint()
+ }
+ setInterval(tick,20000);
+ document.addEventListener('visibilitychange',tick);
+ return {accept,tick,paint,next}
+})();
+
 const study = (() => {
   const gradeNames = ['D1','D2','C3','C4','C5','C6','P7','P8','F9'];
   const thresholdDefaults = [80,75,70,60,56,50,40,31,0];
@@ -1481,27 +1535,70 @@ const study = (() => {
    if(!box.isConnected||owner!==user)return;
    const all=teacher?saved.classes:availableClasses();
    if(!all||teacher&&!saved.week){box.textContent='Weekly timetable unavailable. Refresh to try again.';return}
-   if(teacher)existing=saved.week;
+   if(teacher){existing=saved.week;TeacherPeriods.accept(owner,saved,term)}
    const classes=upperClasses(all),core=[...new Set(classes.flatMap(c=>subjectsFor(c).map(codeOf)))];
    if(!classes.length&&!teacher){box.remove();return}
    const name=id=>all.find(c=>c.id===id)?.name||'—';
    let mine=teacher&&!!saved.mine;
-   function personal(){
-    if(!saved.mine)return empty('Ask the administrator to link your sign-in email to one active teacher record.');
-    const lessons=existing.filter(x=>x.teacherId===saved.mine).sort((a,b)=>a.start.localeCompare(b.start));
-    const days=weekdays.filter((day,i)=>i<5||lessons.some(x=>x.day===day));
-    return '<h3>'+lessons.filter(x=>!x.date).length+' lessons per week</h3>'+table(['Day','Periods and classes'],days.map(day=>row(['<strong>'+day+'</strong>','<div class="myWeek">'+(lessons.filter(x=>x.day===day).map(x=>'<div><b>'+esc(x.start+' – '+x.end)+'</b><br>'+esc(name(x.classId)+' · '+x.subject)+'<br><small>'+esc([x.room,x.date?'Exam '+x.date:''].filter(Boolean).join(' · '))+'</small></div>').join('')||'No lessons')+'</div>'])));
+   let view='Weekly',anchor=today();
+   const dateLabel=(d,opts)=>fmtDate(d,opts);
+   const monday=d=>shiftedDate(d,-((new Date(d+'T12:00:00Z').getUTCDay()+6)%7));
+   const monthStart=d=>d.slice(0,7)+'-01';
+   function moveMonth(d,n){
+    const dt=new Date(monthStart(d)+'T12:00:00Z');dt.setUTCMonth(dt.getUTCMonth()+n);
+    return dt.toISOString().slice(0,10)
+   }
+   const dayName=d=>weekdays[(new Date(d+'T12:00:00Z').getUTCDay()+6)%7];
+   const onDate=(x,d)=>x.date?x.date===d:x.day===dayName(d)&&String(x.year)===d.slice(0,4);
+   const span=()=>view==='Monthly'?dateLabel(anchor,{month:'long',year:'numeric'}):view==='Daily'?dateLabel(anchor,{weekday:'long',day:'numeric',month:'long',year:'numeric'}):dateLabel(monday(anchor))+' – '+dateLabel(shiftedDate(monday(anchor),6));
+   const lesson=x=>'<div><b>'+esc(x.start+' – '+x.end)+'</b><br>'+esc(name(x.classId)+' · '+x.subject)+'<br><small>'+esc([x.room,x.date?'Exam':'',mine?'':teacherName(x.teacherId)].filter(Boolean).join(' · '))+'</small></div>';
+   function calendar(interactive){
+    if(mine&&!saved.mine)return empty('Ask the administrator to link your sign-in email to one active teacher record.');
+    const scope=existing.filter(x=>!mine||x.teacherId===saved.mine).sort((a,b)=>a.start.localeCompare(b.start));
+    const items=d=>scope.filter(x=>onDate(x,d));
+    const title='<h3>'+esc(span())+'</h3>';
+    if(view==='Monthly'){
+     const first=monthStart(anchor),end=moveMonth(first,1),start=monday(first);
+     let cells='',count=0;
+     for(let i=0;i<42;i++){
+      const day=shiftedDate(start,i);
+      if(day>=end&&i%7===0)break;
+      if(day<first||day>=end){cells+='<span></span>';continue}
+      const entries=items(day);count+=entries.length;
+      const tag=interactive?'button':'div';
+      cells+='<'+tag+' class="calendarDay'+(day===today()?' isToday':'')+'" data-date-open="'+day+'" aria-label="'+esc(dateLabel(day))+' · '+entries.length+' periods"><b>'+Number(day.slice(-2))+'</b>'+(entries.length?'<span>'+entries.length+'<em> period'+(entries.length===1?'':'s')+'</em></span><small>'+esc(entries[0].start)+'</small>':'')+'</'+tag+'>'
+     }
+     return title+'<p class="muted small">'+count+' periods'+(interactive?' · Select a date for the full day.':'')+'</p><div class="periodMonth">'+weekdays.map(d=>'<strong>'+d.slice(0,3)+'</strong>').join('')+cells+'</div>'
+    }
+    const days=view==='Daily'?[anchor]:Array.from({length:7},(_,i)=>shiftedDate(monday(anchor),i));
+    const total=days.reduce((n,d)=>n+items(d).length,0);
+    return title+'<p class="muted small">'+total+(total===1?' period':' periods')+'</p>'+table(['Day','Periods and classes'],days.map(d=>row(['<strong>'+dayName(d)+'</strong><br>'+dateLabel(d,{day:'numeric',month:'short'}),'<div class="myWeek">'+(items(d).map(lesson).join('')||'No lessons')+'</div>'])));
+   }
+   function tools(){
+    return '<div class="bar between"><div class="tabs">'+['Daily','Weekly','Monthly'].map(v=>'<button data-range-view="'+v+'" aria-pressed="'+(v===view)+'" class="'+(v===view?'active':'')+'">'+v+'</button>').join('')+'</div><div class="bar"><button class="btn small" data-step="-1" aria-label="Previous">‹</button><input id="periodDate" type="date" aria-label="Timetable date" value="'+anchor+'"><button class="btn small" data-step="1" aria-label="Next">›</button><button class="btn small" data-step="0">Today</button></div></div><p class="muted small">Kampala time · Recurring lessons follow the selected school term.</p><div id="nextLesson"></div><div class="bar" id="periodAlerts">'+PhoneAlerts.periodControls()+'</div>'
+   }
+   function bindCalendar(){
+    box.querySelectorAll('[data-range-view]').forEach(btn=>btn.onclick=()=>{view=btn.dataset.rangeView;draw()});
+    box.querySelectorAll('[data-step]').forEach(btn=>btn.onclick=()=>{
+     const n=Number(btn.dataset.step);
+     anchor=!n?today():view==='Monthly'?moveMonth(anchor,n):shiftedDate(anchor,n*(view==='Weekly'?7:1));draw()
+    });
+    $('#periodDate').onchange=e=>{if(e.target.value){anchor=e.target.value;draw()}};
+    box.querySelectorAll('[data-date-open]').forEach(btn=>btn.onclick=()=>{anchor=btn.dataset.dateOpen;view='Daily';draw()});
+    $('#printWeek').textContent='Print '+({Daily:'day',Weekly:'week',Monthly:'month'})[view];
+    TeacherPeriods.paint();
    }
    let layout=saved.layout||initialBells(),draft=null;
    function grid(rows,interactive){
-    if(mine)return personal();
+    if(teacher&&(mine||view!=='Weekly'))return calendar(interactive);
+    if(teacher)rows=rows.filter(x=>x.date?monday(x.date)===monday(anchor):onDate(x,shiftedDate(monday(anchor),weekdays.indexOf(x.day))));
     const weekly=rows.filter(x=>!x.date&&classes.some(c=>c.id===x.classId));
     const matches=(x,b)=>b.kind==='Lesson'&&b.start===x.start&&b.end===x.end;
-    const extra=existing.filter(x=>!classes.some(c=>c.id===x.classId)||(x.date||!schoolDays.includes(x.day)||!layout.some(b=>matches(x,b))));
+    const extra=rows.filter(x=>!classes.some(c=>c.id===x.classId)||(x.date||!schoolDays.includes(x.day)||!layout.some(b=>matches(x,b))));
     const staffView=sees('teachers');
     const cell=x=>esc(codeOf(x.subject)||x.subject)+(staffView?'<small>'+esc(teacherName(x.teacherId))+'</small>':'');
     const edit=x=>interactive&&write&&!draft?'<button type="button" data-study="slot" data-item="'+esc(x.id)+'">'+cell(x)+'</button>':cell(x);
-    return '<div style="overflow:auto"><table class="upperGrid"><thead><tr><th>Day</th><th>Class</th>'+layout.map(b=>'<th>'+esc(b.start)+'<br>'+esc(b.end)+'</th>').join('')+'</tr></thead><tbody>'+
+    return (teacher?'<h3>'+esc(span())+'</h3>':'')+'<div style="overflow:auto"><table class="upperGrid"><thead><tr><th>Day</th><th>Class</th>'+layout.map(b=>'<th>'+esc(b.start)+'<br>'+esc(b.end)+'</th>').join('')+'</tr></thead><tbody>'+
     schoolDays.map((day,d)=>classes.map((c,i)=>'<tr>'+(!i?'<th rowspan="'+classes.length+'">'+day.slice(0,3).toUpperCase()+'</th>':'')+'<th>'+esc(c.name)+'</th>'+layout.map(b=>{
      if(['Break','Lunch'].includes(b.kind))return i||d?'':'<td rowspan="'+5*classes.length+'" class="recess"><b>'+b.kind.toUpperCase()+' TIME</b></td>';
      if(b.kind==='Activity')return i?'':'<td rowspan="'+classes.length+'">'+esc(b.labels[d])+'</td>';
@@ -1513,14 +1610,15 @@ const study = (() => {
     (extra.length?'<h3>Other times and exams</h3>'+extra.map(x=>'<div>'+esc([name(x.classId),x.date||x.day,x.start+'–'+x.end].join(' · '))+' '+edit(x)+'</div>').join(''):'')
    }
    function draw(){
-    box.innerHTML='<div class="bar between"><h2>'+(mine?'My weekly timetable':draft?'Allocation preview':'Weekly timetable · P4–P7')+'</h2><div class="bar">'+(teacher?'<button id="switchWeek" class="btn primary">'+(mine?'General timetable':'My lessons')+'</button>':'')+(write?(draft?'<button class="btn primary" id="applyWeek">Save '+draft.added.length+' periods</button><button class="btn" id="discardWeek">Discard</button>':'<button class="btn" id="bells">Change periods</button><button class="btn primary" id="balanceWeek">Generate week</button>'):'')+'<button class="btn" id="printWeek">Print week</button></div></div>'+
-    (draft?'<p>Existing bookings stay in place. '+(draft.gaps.length?draft.gaps.length+' unfilled slots. Check teacher availability, subject assignments and other times. '+esc(draft.gaps.slice(0,8).join(', ')):'All lesson slots filled.')+(draft.missing.length?' No lessons for '+esc(draft.missing.join(', '))+'. Check teacher assignments.':'')+'</p>':'')+grid([...existing,...(draft?.added||[])],true);
+    box.innerHTML='<div class="bar between"><h2>'+(teacher?(mine?'My lessons':'General timetable'):draft?'Allocation preview':'Weekly timetable · P4–P7')+'</h2><div class="bar">'+(teacher?'<button id="switchWeek" class="btn primary">'+(mine?'General timetable':'My lessons')+'</button>':'')+(write?(draft?'<button class="btn primary" id="applyWeek">Save '+draft.added.length+' periods</button><button class="btn" id="discardWeek">Discard</button>':'<button class="btn" id="bells">Change periods</button><button class="btn primary" id="balanceWeek">Generate week</button>'):'')+'<button class="btn" id="printWeek">Print week</button></div></div>'+
+    (draft?'<p>Existing bookings stay in place. '+(draft.gaps.length?draft.gaps.length+' unfilled slots. Check teacher availability, subject assignments and other times. '+esc(draft.gaps.slice(0,8).join(', ')):'All lesson slots filled.')+(draft.missing.length?' No lessons for '+esc(draft.missing.join(', '))+'. Check teacher assignments.':'')+'</p>':'')+(teacher?tools():'')+grid([...existing,...(draft?.added||[])],true);
+    if(teacher)bindCalendar();
     if(teacher)$('#switchWeek').onclick=()=>{mine=!mine;draw()};
     box.querySelectorAll('[data-fill]').forEach(btn=>btn.onclick=()=>{
      const [i,d,j]=btn.dataset.fill.split(',').map(Number);
      editSlot('',{classId:classes[i].id,day:schoolDays[d],start:layout[j].start,end:layout[j].end})
     });
-    $('#printWeek').onclick=()=>printDoc((draft?'Preview · ':'')+(mine?'My lessons · ':'Weekly timetable · ')+term,'<style>@page{size:landscape;margin:8mm}</style>'+grid([...existing,...(draft?.added||[])],false));
+    $('#printWeek').onclick=()=>printDoc((draft?'Preview · ':'')+(mine?'My lessons · ':teacher?'General timetable · ':'Weekly timetable · ')+term,'<style>@page{size:landscape;margin:8mm}</style>'+grid([...existing,...(draft?.added||[])],false));
     if(!write)return;
     if(draft){
      $('#discardWeek').onclick=()=>{draft=null;draw()};
@@ -3147,7 +3245,7 @@ function shell(){
  <div class="dockend">${sees('notices')?notification():''}
  <button class="account" data-act="profile" title="Account and sign out" aria-label="Account and sign out">${avatar(user)}<span class="accountname"><b>${esc(user.name)}</b><small>${esc(roleNames[user.role]||user.role)}</small></span>${icon('ChevronDown',16)}</button></div></aside>
  <div class="workspace${route==='home'&&!family()?' overview':''}"><header class="compactnav">${tool('sidebar','Toggle menu','PanelLeft')}<strong>${pageName(route)}</strong>${schoolMode()}${tool('search','Search','Search')}${sees('notices')?notification():''}</header>
- <div id="phoneNudge">${PhoneAlerts.prompt()}</div><main id="view"></main></div>`
+ <div id="lessonReminder" role="status"></div><div id="phoneNudge">${PhoneAlerts.prompt()}</div><main id="view"></main></div>`
 }
 // A foreground check is incremental. Never redraw a register, a dialog or an active search.
 let lastBoardSync=0,boardDay='',checkingBoard=false;
@@ -3202,6 +3300,7 @@ function render(){
  $('#view').innerHTML=route==='materials'?pageHead('Study library','Browse notes and learning materials by subject and class.')+'<div id="studyShelf" class="stack">Loading study materials…</div>':route==='promotions'?Promotions.page(p):route==='home'?(family()?portal():dashboard()):['academics','attendance','timetable'].includes(route)?studyPage(route,p):['finance','accounts','payroll'].includes(route)?financePage(route,p):route==='leadership'?leadership14():route==='reports'?reports():route==='settings'?settingsPage():recordsPage(route,p);
  if(route==='academics'&&$('#assignmentForm'))connectAssignments($('#assignmentForm'));
  Cards.paint();
+ if(user.role==='teacher'){if(route==='timetable')TeacherPeriods.paint();else void TeacherPeriods.tick()}
  if(route==='materials')void studyShelf();
  if(route==='timetable')void study.upperBoard();
  if(route==='academics'&&$('#teacherCard'))study.fetchTeacherCard();

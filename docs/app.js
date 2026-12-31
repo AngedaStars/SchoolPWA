@@ -816,6 +816,7 @@ const canManageSamples=()=>mode==='cloud' && isAdmin() && user.hasSamples===true
 // Never retain user IDs, endpoint strings or tokens in web storage.
 const PhoneAlerts = (() => {
  let state='checking', detail='', reg, key, job=0, dismissed=false, opening=false;
+ let periodPending=typeof location!=='undefined'&&location.hash==='#timetable';
  let pending=typeof location!=='undefined'&&location.hash==='#noticeboard';
  const installed=()=>navigator.standalone===true||matchMedia('(display-mode: standalone)').matches;
  const sameUser=who=>!!user&&user.id===who.id&&user.role===who.role&&mode==='cloud';
@@ -834,7 +835,7 @@ const PhoneAlerts = (() => {
    checking:'Checking alerts on this device…',
    busy:'Updating this device…',
    blocked:'Notifications are blocked. Allow them in your browser and phone settings, then check again.',
-   off:'Get a short alert when the school sends a notice. Only enable this on a personal device.',
+   off:'Get school notices and, for teachers, reminders 15 minutes before lessons. Only enable this on a personal device.',
    on:'This phone or browser is linked to your account. Alerts continue after the app closes or your session times out. Signing out manually turns them off here.',
    error:'Could not check phone alerts. Reconnect and try again.'
  };
@@ -848,7 +849,7 @@ const PhoneAlerts = (() => {
    else if(state==='ios')buttons=action('install','How to install','Download');
    return `<div class="bar between"><div class="bar">${chip('Bell','purple')}<h2>Phone alerts</h2></div>${on?badge('On'):state==='off'?badge('Off','amber'):''}</div>
      <p class="explain" role="status" aria-live="polite" aria-busy="${working}">${esc(detail||notes[state])}</p>
-     ${['on','off'].includes(state)?'<p class="muted small">The lock screen shows a general alert. Open the noticeboard to read the message. Delivery depends on your network and phone settings.</p>':''}
+     ${['on','off'].includes(state)?'<p class="muted small">The lock screen shows general notices and teacher period reminders. Open the app for details. Delivery depends on your network and phone settings.</p>':''}
      <div class="bar">${buttons}${action('tab:notices','Noticeboard','Mail','link')}</div>`
  }
  function prompt(){
@@ -858,8 +859,14 @@ const PhoneAlerts = (() => {
    return `<div class="phonePrompt"><span>${icon('Bell')}Get school alerts on your personal device, even when the app is closed.</span>
     <div class="bar">${action('push-later','Not now','','link')}${action('push-on','Enable phone alerts','','btn primary')}</div></div>`
  }
+ function periodControls(){
+   const msg=state==='on'?'Phone reminders on · 15 minutes before each period.':state==='off'?'Enable phone alerts for reminders 15 minutes before lessons.':detail||notes[state];
+   return '<span class="muted small">'+esc(msg)+'</span>'+(state==='off'?action('push-on','Enable phone alerts','Bell','btn small'):action('go:settings','Alert settings','','btn small'))
+ }
  function update(next,info=''){
    state=next;detail=info;
+   const period=$('#periodAlerts');
+   if(period)period.innerHTML=periodControls();
    const box=$('#phoneSettings'),bar=$('#phoneNudge');
    if(box)box.innerHTML=controls();
    if(bar)bar.innerHTML=prompt()
@@ -990,7 +997,8 @@ const PhoneAlerts = (() => {
  }
  function onLogin(){
    dismissed=false;state='checking';detail='';reg=null;
-   if(pending&&sees('notices')){pending=false;go('comms',{tab:'notices'})}
+   if(periodPending&&user.role==='teacher'){periodPending=false;go('timetable')}
+   else if(pending&&sees('notices')){pending=false;go('comms',{tab:'notices'})}
    void inspect()
  }
  async function openBoard(){
@@ -1008,6 +1016,13 @@ const PhoneAlerts = (() => {
  if(typeof navigator!=='undefined'&&navigator.serviceWorker?.addEventListener){
    navigator.serviceWorker.addEventListener('message',event=>{
      if(!event.source||event.source!==navigator.serviceWorker.controller)return;
+     if(event.data?.type==='angeda-open-period'){
+       if(!user||enforceIdle()){periodPending=true;return}
+       if(user.role!=='teacher')return;
+       if(!busy&&!$('#dialog').open&&['home','timetable'].includes(route))go('timetable');
+       else toast('Your next period is coming up. Open Timetable for details.');
+       return
+     }
      if(event.data?.type==='angeda-notice-arrived'){
        if(user&&mode==='cloud'&&sees('notices')&&!enforceIdle()){
          pending=true;
@@ -1090,7 +1105,7 @@ const PhoneAlerts = (() => {
    }
    draw()
  }
- return Object.freeze({controls,prompt,onLogin,signOut,openBoard,enable,disable,inspect,review,sendButton,scopeChoices,
+ return Object.freeze({controls,periodControls,prompt,onLogin,signOut,openBoard,enable,disable,inspect,review,sendButton,scopeChoices,
    scope:(fd,old)=>old?sampleNotice(old):canManageSamples()&&includeSamples&&fd.get('sampleNotice')==='sample',
    later:()=>{dismissed=true;update(state,detail);toast('You can turn on phone alerts in Settings.')},
    pending:()=>pending
@@ -1270,7 +1285,7 @@ function policy(which){
  <h3>Sign-in details and phone alerts</h3>
  <p>The school stores student IDs, staff and parent sign-in IDs and optional registered phone numbers for adults in Supabase. These identify your account when you enter your password. A contact number on a student record does not enable phone sign-in. Tell the school if your number changes. To limit repeated attempts, the sign-in service keeps temporary counters using hashed identifiers and network addresses.</p>
  <p>After checking a member’s identity, an administrator can issue a new password. The administrator sees it once for private handover. Existing passwords cannot be retrieved. You can change yours in Settings. An administrator reset ends prior school sessions and disconnects alerts on your devices. Two-step verification stays in place.</p>
- <p>If you turn on phone alerts, Supabase links your account to this browser’s delivery address and subscription keys. The phone or browser provider relays a general alert and may hold it for up to three days if you are offline. Open the app and sign in to read the notice. The lock screen never includes the notice text or pupil records.</p>
+ <p>If you turn on phone alerts, Supabase links your account to this browser’s delivery address and subscription keys. The phone or browser provider relays a general alert and may hold it for up to three days if you are offline. Open the app and sign in to read the notice. Teachers also receive a reminder 15 minutes before a period. The lock screen omits notice text, lesson details and pupil records.</p>
  <p>Use a personal device. To disconnect it, turn off alerts in Settings or sign out manually while online. Closing the app and automatic timeouts leave alerts on. A notice already sent may still arrive. Tell the school if you lose your device.</p>
  <h3>Optional passkeys and attendance</h3>
  <p>Use passkeys only on a personal device. Your device may check your face, fingerprint or PIN. The school receives a public credential and verification result. It stores the credential identifier, public key, name and registration details. The school does not receive your fingerprint, facial scan or PIN.</p>
