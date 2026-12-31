@@ -1,4 +1,4 @@
-// Build 5b1d21a8b7b28499. A live school always needs a fresh session and connection.
+// Build b04a0ff420668e34. A live school always needs a fresh session and connection.
 // Clear old shell caches without navigating windows that may have unsaved forms.
 self.addEventListener('install', event=>event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate', event=>event.waitUntil((async()=>{
@@ -10,7 +10,7 @@ self.addEventListener('activate', event=>event.waitUntil((async()=>{
 
 // Only content-versioned public files may use the browser's existing HTTP cache.
 // Keep navigation fresh and never handle Supabase, form requests or private records.
-const staticFiles=["Inter.woff2?v=535be0f7e117","app.css?v=1f9cc42820d605","app.js?v=7f5b8f22ce6d04","assistant.js?v=822f3a165f8a30","courtyard.webp?v=dea34c619ebe","front-small.webp?v=1610fdbee870","front.webp?v=dfa29590ab6f","modules.js?v=2f511b4e67e12a","star-assets.js?v=03033c675c0b1b","star-engine.html?v=b13c76e8245280"];
+const staticFiles=["Inter.woff2?v=535be0f7e117","app.css?v=30bf2a498f3406","app.js?v=68c1366f55aefc","assistant.js?v=822f3a165f8a30","courtyard.webp?v=dea34c619ebe","front-small.webp?v=1610fdbee870","front.webp?v=dfa29590ab6f","modules.js?v=e21041696c1aae","star-assets.js?v=03033c675c0b1b","star-engine.html?v=b13c76e8245280"];
 const assets=new Set(staticFiles.map(path=>new URL(path,self.registration.scope).href));
 self.addEventListener('fetch',event=>{
  const request=event.request;
