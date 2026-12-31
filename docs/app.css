@@ -1127,3 +1127,12 @@ body.school-open #view{padding-bottom:max(86px,var(--edge))}
 .myWeek>div{padding:8px 12px;border-left:3px solid #c69435;background:#fcf5f7;border-radius:6px;color:#751a38}
 .upperGrid button{min-height:36px}
 #upperBoard .tablewrap{overflow:auto}
+
+#facePreview .avatar{width:84px;height:84px;font-size:24px}
+img.avatar{object-fit:cover}
+#studyShelf summary{cursor:pointer;color:#751a38;padding:10px 0}
+#shelfRows h3{margin-top:20px;color:#751a38}
+.assignment{min-width:205px;max-width:320px;white-space:normal}
+.assignment select{width:100%;font-weight:600;color:#751a38}
+.assignment small:not(:empty){display:block;margin-top:5px;color:#834106;line-height:1.4}
+#assignmentForm{min-width:0}

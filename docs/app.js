@@ -51,8 +51,9 @@ const icon = (name,size=18)=>'<svg aria-hidden="true" width="'+size+'" height="'
 const badge = (s,c='green')=>'<span class="badge '+esc(c)+'">'+esc(s)+'</span>';
 const chip = (name,c='blue',size=20)=>'<span class="chip '+c+'">'+icon(name,size)+'</span>';
 function avatar(r){
+ const kind=r?._hasPhoto&&(byId('students',r.id)===r?'students':byId('teachers',r.id)===r?'teachers':'');
  const a=String(r?.name||'?'),i=a.trim().split(/\s+/).map(x=>x[0]||'?').slice(0,2).join('').toUpperCase(),c=['purple','blue','green','rose','amber','cyan'][a.charCodeAt(0)%6];
- return /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(r?.photo||'')?'<img alt="" class="avatar" src="'+r.photo+'">':'<span class="avatar '+c+'">'+esc(i)+'</span>';
+ return /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(r?.photo||'')?'<img alt="" class="avatar" src="'+r.photo+'">':'<span class="avatar '+c+'" '+(kind?'data-kind="'+kind+'" data-face="'+esc(r.id)+'"':'')+'>'+esc(i)+'</span>';
 }
 const action=(key,label,ico='',cls='btn',attr='')=>'<button type="button" class="'+cls+'" data-act="'+esc(key)+'" '+attr+'>'+(ico?icon(ico):'')+esc(label)+'</button>';
 const tool=(key,title,ic)=>action(key,'',ic,'iconbtn','title="'+esc(title)+'" aria-label="'+esc(title)+'"');
@@ -1478,6 +1479,8 @@ async function dispatch(code){
  if(user&&['loginhelp','photo','reveal'].includes(cmd))return;
  if(user&&(enforceIdle()||removingSamples))return;
  switch(cmd){
+ case 'mycard':await Cards.edit();break;
+ case 'cardcontacts':await Cards.contacts();break;
  case 'campus-op':CampusOps.open(a,b);break;
  case 'apply14':await publicAdmission();break;
  case 'files14':await admissionFiles(a,b);break;

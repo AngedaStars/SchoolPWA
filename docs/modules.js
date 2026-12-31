@@ -606,13 +606,18 @@ const study = (() => {
   }
   function classTeachersPage(){
     const classes=availableClasses().sort((a,b)=>a.name.localeCompare(b.name,'en',{numeric:true}));
-    const edit=leaders()&&can('classes');
+    const edit=canAssignTeacher();
     const headers=['Class','Level','Stream','Class teacher','Active learners'];
     const rows=classes.map(c=>[recordName(c),c.levelName||'—',c.stream||'—',
       c.teacherId?teacherName(c.teacherId):'Unassigned',db.students.filter(p=>p.classId===c.id&&p.status==='Active').length]);
     outputData('Class teachers',[headers,...rows],periodLabel());
+    const grid=table(headers,rows.map((fields,i)=>{
+      const c=classes[i],cells=fields.map(esc);
+      if(edit)cells[3]='<div class="assignment"><select aria-label="Class teacher for '+esc(c.name)+'" data-class-teacher="'+esc(c.id)+'">'+teacherOptions(c)+'</select><small role="status"></small></div>';
+      return row(cells);
+    }));
     return section('Class teachers',examInfo('The assigned class teacher can mark learner attendance and print class reports. Subject permissions are managed separately under Settings.')+
-      table([...headers,...(edit?['Assignment']:[])],rows.map((fields,i)=>row([...fields.map(esc),...(edit?[action('study-class','Edit class','Pencil','small',classes[i].id)]:[])]))));
+      (edit?'<form class="stack" id="assignmentForm">'+grid+'<div class="pad bar between"><span role="status" id="assignmentStatus"></span><button type="submit" class="btn primary" disabled>Save assignments</button></div></form>':grid));
   }
   function academicsPage(){
     const key=s.academic, report=reportViews.includes(key), analysis=analysisViews.includes(key), nursery=nurseryViews.includes(key);
@@ -1681,7 +1686,7 @@ const study = (() => {
       if(tab==='academic')$('.academicTools .active')?.focus({preventScroll:true});
       return;
     }
-    if(key==='study-class'&&s.academic==='classTeachers'&&leaders()&&availableClasses().some(c=>c.id===id)&&can('classes'))return editRecord('classes',id);
+
     if((key==='open-checkin'||key==='mark')&&!writableRegister())return;
     if(key==='open-checkin'&&route==='attendance'&&s.attendance==='daily'){
       const {roll,classId,date}=s, account=user.id, version=scopeVersion;
@@ -2090,12 +2095,15 @@ const Finance = (() => {
   function quickLookup(kind,rows,toPair) {
     const field=$('#finForm [name="'+kind+'"]'), query=$('#finForm [name="lookup"]');
     query.addEventListener('input',()=>{
-      const filtered=rows.map(toPair).filter(([,v])=>searches([v],query.value));
+      const filtered=rows.filter(row=>{
+       const p=kind==='studentId'?row:learner(row.studentId);
+       return searches([toPair(row)[1],p.payCode,p.code,classLabel(p.classId)],query.value)
+      }).map(toPair);
       field.innerHTML=options([['',filtered.length?'Select a match':'No matches'],...filtered],filtered.length===1?filtered[0][0]:'');
       field.dispatchEvent(new Event('change'));
     });
   }
-  const searchField = () => input('lookup','Find learner','','search','placeholder="Name or admission number" autocomplete="off"');
+  const searchField = () => input('lookup','Find learner','','search','placeholder="Name, student ID, pay code or class" autocomplete="off"');
   function invoice(id='') {
     if(!canPost('invoices')) return toast('Issuing invoices requires finance access.');
     if(id&&learner(id).status!=='Active')return toast('Select an active learner for a new invoice.');
@@ -2576,10 +2584,20 @@ const Finance = (() => {
       s.page=route;s.session=signature;s.tab=route==='finance'?'invoices':route==='accounts'?'entries':'payroll';
       clearFilters();s.studentId=params?.studentId||'';
     }
-    const html=route==='finance'?financeView():route==='accounts'?accountView():payrollView();
+    const finder=route==='finance'&&canPost('payments')?'<div class="panel pad stack" style="margin-bottom:16px"><label>Find a learner for payment<input id="feeFinder" type="search" autocomplete="off" placeholder="Name, student ID, pay code or class"></label><div id="feeMatches" aria-live="polite"></div></div>':'';
+    const html=route==='finance'?finder+financeView():route==='accounts'?accountView():payrollView();
     return '<div class="fin">'+html+'</div>';
   }
+  document.addEventListener('input',e=>{
+    if(e.target.id!=='feeFinder'||!canPost('payments'))return;
+    const q=e.target.value.trim(),box=$('#feeMatches');
+    if(!q){box.innerHTML='';return}
+    const matches=db.students.filter(p=>!isGraduateRow(p)&&searches([p.name,p.code,p.payCode,classLabel(p.classId)],q));
+    const unpaid=new Set(balanceRows().filter(x=>x.balance>0).map(x=>x.studentId));
+    box.innerHTML=(matches.length?matches.length+' found'+(matches.length>10?' · Showing first 10':''):'No learners found')+matches.slice(0,10).map(p=>'<div class="bar between" style="padding:8px 0"><b>'+txt(label(p.id)+' · '+classLabel(p.classId))+'</b><div class="bar">'+btn('focusLearner','Fees','',p.id)+(unpaid.has(p.id)?cta('pay','Record payment','Wallet',p.id):canPost('invoices')?btn('invoice','New invoice','Plus',p.id):'')+'</div></div>').join('')
+  });
   const actions={
+    focusLearner:studentId=>go('finance',{studentId}),
     tab:id=>{s.tab=id;s.pageNo=0;s.status='';s.method='';s.q='';if(['fees','budgets','accounts'].includes(id))s.month='';if(id==='fees')s.studentId='';render()},
     all:()=>{s.studentId='';s.pageNo=0;render()},
     prev:()=>{s.pageNo--;render()},next:()=>{s.pageNo++;render()},
@@ -3098,11 +3116,13 @@ const leadershipView14=(()=>{
 
 const sections=[
  ['Main menu',['home','Dashboard','LayoutDashboard'],['leadership','Director’s overview','ChartNoAxesCombined'],['students','Students','GraduationCap','students'],['promotions','Promotions','ClipboardCheck','students'],['teachers','Teachers & staff','UsersRound','teachers'],['classes','Classes','School','classes'],['attendance','Attendance','CalendarCheck','attendance'],['academics','Academics','BookOpen','marks'],['timetable','Timetable','CalendarDays','timetable']],
+ ['Learning',['materials','Study library','BookOpen']],
  ['Management',['finance','Fees & payments','Wallet','invoices'],['accounts','Accounting','Landmark','entries'],['payroll','Payroll','Banknote','payroll'],['campus','School operations','Building2','campus'],['comms','Communications','MessagesSquare','comms'],['reports','Reports','ChartNoAxesCombined','reports']],
  ['System',['settings','Settings','Settings']]
 ];
 const allPages=sections.flatMap(group=>group.slice(1)), campusKinds=['boarding','dorms','medical','meals','routes','transport','assets','stock','library','procurement'], commsKinds=['events','notices','messages'];
 function allowed([page,,,kind]){
+ if(page==='materials')return !user.isSample;
  if(page==='promotions')return Promotions.visible();
  if(page==='leadership')return isAdmin()&&!user.isSample;
  if(page==='attendance'&&sees('rollcall'))return true; if(family())return (page==='finance'&&sees('invoices'))||['home','comms','settings'].includes(page);
@@ -3179,7 +3199,10 @@ function render(){
  $('#app').className='';$('#app').innerHTML=shell();$('nav').scrollTop=hold;
  const p=routeParams;routeParams={};
  if(route!=='promotions')Promotions.reset();
- $('#view').innerHTML=route==='promotions'?Promotions.page(p):route==='home'?(family()?portal():dashboard()):['academics','attendance','timetable'].includes(route)?studyPage(route,p):['finance','accounts','payroll'].includes(route)?financePage(route,p):route==='leadership'?leadership14():route==='reports'?reports():route==='settings'?settingsPage():recordsPage(route,p);
+ $('#view').innerHTML=route==='materials'?pageHead('Study library','Browse notes and learning materials by subject and class.')+'<div id="studyShelf" class="stack">Loading study materials…</div>':route==='promotions'?Promotions.page(p):route==='home'?(family()?portal():dashboard()):['academics','attendance','timetable'].includes(route)?studyPage(route,p):['finance','accounts','payroll'].includes(route)?financePage(route,p):route==='leadership'?leadership14():route==='reports'?reports():route==='settings'?settingsPage():recordsPage(route,p);
+ if(route==='academics'&&$('#assignmentForm'))connectAssignments($('#assignmentForm'));
+ Cards.paint();
+ if(route==='materials')void studyShelf();
  if(route==='timetable')void study.upperBoard();
  if(route==='academics'&&$('#teacherCard'))study.fetchTeacherCard();
  if(route==='home'&&user.passwordOnly&&isAdmin()){
@@ -3973,9 +3996,50 @@ async function preparePortrait(file,documentScan=false){
 function missingLearnerField(k,r,f){
  return k==='students'&&!!r?.id&&!r[f]&&['gender','category','guardian','date'].includes(f);
 }
+const canAssignTeacher=()=>user?.role==='admin'&&can('classes');
+function eligibleTeachers(c){
+ return db.teachers.filter(t=>t.status==='Active'&&['Teacher','Head Teacher','Deputy Head Teacher'].includes(t.role)&&sampleRow(t)===sampleRow(c)).sort((a,b)=>a.name.localeCompare(b.name));
+}
+function teacherOptions(c){
+ const choices=eligibleTeachers(c).map(t=>[t.id,t.name+(t.code?' · '+t.code:'')]);
+ if(c.teacherId&&!choices.some(([id])=>id===c.teacherId))choices.unshift([c.teacherId,(byId('teachers',c.teacherId)?.name||'Previous teacher')+' (unavailable)']);
+ return options([['','Unassigned'],...choices],c.teacherId||'');
+}
+function connectAssignments(form){
+ if(!canAssignTeacher())return;
+ const owner=user,submit=form.querySelector('[type=submit]'),status=$('#assignmentStatus');
+ const fields=Array.from(form.querySelectorAll('[data-class-teacher]'),el=>({el,c:byId('classes',el.dataset.classTeacher)}));
+ let access=null,accessError=false;
+ const changed=()=>fields.filter(({el,c})=>el.value!==(c.teacherId||''));
+ function update(){
+  const count=changed().length;
+  submit.disabled=!count;
+  status.textContent=count?count+' unsaved '+(count===1?'change':'changes'):'';
+  for(const {el,c} of fields){
+   const link=access?.find(t=>t.id===el.value);
+   el.nextElementSibling.textContent=!el.value||sampleRow(c)?'':accessError?'Check account access in Settings.':!access?'Checking class access…':!link?'Link an active teacher account in Settings.':!link.classes?.includes(c.id)?'Grant this class in Settings → Manage access.':'';
+  }
+ }
+ form.onchange=update;
+ form.onsubmit=async e=>{
+  e.preventDefault();
+  if(owner!==user||!canAssignTeacher()||busy||!form.isConnected)return;
+  const edits=changed();
+  if(!edits.length)return;
+  if(edits.some(({c,el})=>byId('classes',c.id)!==c||el.value&&!eligibleTeachers(c).some(t=>t.id===el.value)))return toast('Refresh the classes and choose an active teacher.');
+  submit.disabled=true;
+  try{await commit(edits.map(({c,el})=>({kind:'classes',record:{...c,teacherId:el.value}})),'Class teachers updated')}
+  finally{if(form.isConnected)update()}
+ };
+ update();
+ Cloud.secure('class-teacher-access',{}).then(rows=>{
+  if(owner===user&&form.isConnected){access=rows;update()}
+ }).catch(()=>{if(form.isConnected){accessError=true;update()}});
+}
 function inputFields(k,r){
  if(k==='events')return eventInputs(r);
  return (k==='classes'?'<p class="full explain">Use a unique class name such as Primary 5 East. To compare streams, give each the same class level, such as Primary 5, and a different stream name, such as East or West. Otherwise leave both fields blank.</p>':'')+(k==='admissions'&&r.online===true?'<p class="full explain">Online application. Confirm the family details and enter protected school file references. Mark the check as Verified or Not required only after review. Save and reopen the application to admit.</p>':'')+fieldList(k).map(([f,l,t,req])=>{
+  if(k==='classes'&&f==='teacherId')return canAssignTeacher()?'<label>Class teacher<select name="teacherId">'+teacherOptions(r)+'</select></label>':'<label>Class teacher<span>'+esc(byId('teachers',r.teacherId)?.name||'Unassigned')+'</span></label>';
   const missing=missingLearnerField(k,r,f);
   if(missing)req=false;
   if(k==='students'&&f==='status'&&!sampleRow(r)&&r.status!=='Graduated')t=t.split(',').filter(status=>status!=='Graduated').join(',');
@@ -4215,6 +4279,7 @@ function editRecord(k,id,prefill={},application=null){
   e.preventDefault();const form=e.currentTarget, fd=new FormData(form),item={...old,id:id||r.id||uid()};
   try{
    for(const [f,l,t,req] of fieldList(k)){
+    if(k==='classes'&&f==='teacherId'&&!canAssignTeacher())continue;
     const val=fd.get(f);
     if(k==='events'&&f==='classId'&&val===null)throw Error('Select a class or choose All classes.');
     if(t==='photo'){
@@ -4528,7 +4593,7 @@ function settingsPage(){
  const s=config();
  return pageHead('Settings','School profile, access and data management.')+`<div class="grid2"><div class="panel pad stack"><div class="bar">${chip('School')}<h2>School profile</h2></div>${facts([['School',s.name],['Motto',s.motto],['Location',s.location],['Online admissions',s.intake||'Open'],['Academic period',s.term+' · '+s.year],['Email',s.email],['Phone',s.phone]])}${can('settings')?'<div class="bar">'+action('edit:settings:'+s.id,'Edit school profile','Pencil')+'</div>':''}</div>
  <div class="panel pad stack"><div class="bar">${chip('Cloud','green')}<h2>School account</h2></div><p class="explain">Signed in as ${esc(user.email)}. Refresh records to load the latest changes from Supabase. Your session ends after 20 minutes of inactivity.</p>
- <div class="bar">${action('sync','Refresh records','RefreshCw','btn primary')+action('password','Change password','KeyRound')+action('secure','Two-step verification','KeyRound')}${isAdmin()?action('members','Manage access','UsersRound')+action('audit','Activity log','History'):''}</div>${DeviceUI.settings()}</div>
+ <div class="bar">${action('mycard','My account','Settings','btn primary')+(user.role==='admin'?action('cardcontacts','Account contacts','UsersRound'):'')+action('sync','Refresh records','RefreshCw')+action('password','Change password','KeyRound')+action('secure','Two-step verification','KeyRound')}${isAdmin()?action('members','Manage access','UsersRound')+action('audit','Activity log','History'):''}</div>${DeviceUI.settings()}</div>
  ${sees('notices')?'<section class="panel pad stack" id="phoneSettings">'+PhoneAlerts.controls()+'</section>':''}
  ${isAdmin()?'<div class="panel pad stack"><div class="bar">'+chip('DatabaseBackup','purple')+'<h2>Data management</h2></div><p class="explain">The JSON export includes confidential records from the official school register. Store it on an encrypted school device. The project owner manages database recovery in Supabase.</p><div class="bar">'+action('backup','Export records','Download')+(canManageSamples()?action('toggle-samples',includeSamples?'Show official register only':'Show all users','UsersRound'):'')+'</div></div>':''}
  <div class="panel pad stack"><div class="bar">${chip('MonitorSmartphone','amber')}<h2>Using the app</h2></div><p class="explain">Use the search box or Ctrl K to find a student, class or member of staff. Print a report and choose Save as PDF to keep a copy. Sign out before you leave a shared device.</p><div class="bar">${policyLinks()}</div><div class="bar">${action('install','Install app','Download')}${action('logout','Sign out','LogOut')}</div></div></div>`
@@ -4590,7 +4655,7 @@ function showSearch(){
  };field.oninput();field.onkeydown=e=>{if(e.key==='Enter')$('#results button')?.click()}
 }
 function menu(name){
- const list=name==='profile'?[...DeviceUI.shortcut(),['go:settings','Settings','Settings'],['install','Install app','Download'],['sync','Refresh records','RefreshCw'],['logout','Sign out','LogOut']]:db.notices.slice().reverse().sort((a,b)=>b.date.localeCompare(a.date)).slice(0,5).map(r=>['view:notices:'+r.id,r.title,'Megaphone']);
+ const list=name==='profile'?[['mycard','My account','Settings'],...DeviceUI.shortcut(),['go:settings','Settings','Settings'],['install','Install app','Download'],['sync','Refresh records','RefreshCw'],['logout','Sign out','LogOut']]:db.notices.slice().reverse().sort((a,b)=>b.date.localeCompare(a.date)).slice(0,5).map(r=>['view:notices:'+r.id,r.title,'Megaphone']);
  if(name==='alerts'){
   seenNotices=db.notices.map(r=>r.id);document.querySelectorAll('.bell').forEach(b=>{b.querySelector('i')?.remove();b.setAttribute('aria-label','Notifications')});list.push(['tab:notices','All notices','Mail'])
  }
@@ -5494,5 +5559,134 @@ const Promotions = (() => {
  return {page,visible,permitted,plan,level,profile,classLabel,reset:()=>{state=null}};
 })();
 // End of school promotions
+
+const Cards=(()=>{
+ const cache=new WeakMap();
+ function read(owner){
+  if(!cache.has(owner))cache.set(owner,Cloud.secure('card-read',{}).catch(e=>{cache.delete(owner);throw e}));
+  return cache.get(owner)
+ }
+ function paint(){
+  const owner=user,el=$('.account .avatar');
+  if(el)read(owner).then(c=>{if(owner===user&&el.isConnected&&c.photo)el.outerHTML=avatar({...owner,photo:c.photo})}).catch(()=>{});
+ }
+ async function edit(){
+  const owner=user;
+  modal('My account','<div id="cardLoad">Loading profile…</div>');
+  const slot=$('#cardLoad');
+  try{
+   cache.delete(owner);
+   const c=await read(owner);
+   if(user!==owner||!slot.isConnected)return;
+   modal('My account','<form class="stack" id="cardForm"><div class="bar"><div id="facePreview">'+avatar({...owner,photo:c.photo})+'</div><strong>'+esc(owner.name)+'</strong></div><label>New profile photo<input type="file" accept="image/png,image/jpeg,image/webp"></label><small>JPG, PNG or WebP up to 8 MB</small>'+(c.photo?'<label><input type="checkbox" name="clear"> Remove photo</label>':'')+'<label>Contact phone<input name="phone" type="tel" maxlength="24" value="'+esc(c.phone||'')+'"></label><label>Contact email<input type="email" name="mail" maxlength="150" value="'+esc(c.email||'')+'"></label><p class="muted small">The school administrator can see these contacts. Your sign-in details and official register stay unchanged.</p>'+footer('Save profile')+'</form>');
+   const form=$('#cardForm'),file=form.querySelector('[type=file]'),save=form.querySelector('[type=submit]');
+   let photo=c.photo||'';
+   file.onchange=async()=>{
+    if(!file.files.length)return;
+    save.disabled=file.disabled=true;
+    try{
+     photo=await preparePortrait(file.files[0]);
+     if(form.isConnected){if(form.elements.clear)form.elements.clear.checked=false;$('#facePreview').innerHTML=avatar({...owner,photo})}
+    }catch(e){file.value='';toast(e.message)}finally{save.disabled=file.disabled=false}
+   };
+   form.onsubmit=async e=>{
+    e.preventDefault();if(save.disabled||user!==owner)return;
+    save.disabled=true;
+    try{
+     const data={phone:form.elements.phone.value.trim(),email:form.elements.mail.value.trim(),photo:form.elements.clear?.checked?'':photo,rev:c.rev||0};
+     data.rev=await Cloud.secure('card-save',data);
+     if(owner!==user)return;
+     cache.set(owner,Promise.resolve(data));
+     if(form.isConnected){closeModal();render();toast('Profile saved')}
+    }catch(e){toast(e.message)}finally{save.disabled=false}
+   };
+  }catch(e){if(slot.isConnected)slot.textContent=e.message}
+ }
+ async function contacts(){
+  modal('Account contacts','<div id="contactList">Loading…</div>');
+  const box=$('#contactList');
+  try{const list=await Cloud.secure('card-contacts',{});
+   box.innerHTML=list.map(c=>'<p><b>'+esc(c.name)+' · '+esc(c.role)+'</b><br>'+esc([c.phone,c.email].filter(Boolean).join(' · '))+'</p>').join('')||'No contact updates yet.'
+  }catch(e){box.textContent=e.message}
+ }
+ return {paint,edit,contacts}
+})();
+if(typeof IntersectionObserver!=='undefined'){
+const faceObserver=new IntersectionObserver(entries=>{
+ for(const {target:el,isIntersecting} of entries){
+  if(!isIntersecting)continue;
+  faceObserver.unobserve(el);
+  const owner=user,k=el.dataset.kind,r=byId(k,el.dataset.face);
+  if(!r||!hasPortrait(k,r)||!fullDirectory())continue;
+  if(r.photo){const img=avatar(r);if(img.startsWith('<img'))el.outerHTML=img;continue}
+  let job=pendingPortraits.get(r);
+  if(!job){job=Cloud.photo(k,r.id,r._rev).finally(()=>pendingPortraits.delete(r));pendingPortraits.set(r,job)}
+  job.then(photo=>{
+   if(owner!==user||byId(k,r.id)!==r||typeof photo!=='string'||!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(photo))return;
+   Object.defineProperty(r,'photo',{value:photo,writable:true,configurable:true,enumerable:false});
+   if(el.isConnected)el.outerHTML=avatar(r);
+  }).catch(()=>{el.title='Photo unavailable. Refresh to retry.'})
+ }
+});
+new MutationObserver(records=>{
+ for(const change of records){
+  for(const [nodes,add] of [[change.addedNodes,true],[change.removedNodes,false]])for(const node of nodes){
+   if(node.nodeType!==1)continue;
+   const apply=el=>add?faceObserver.observe(el):faceObserver.unobserve(el);
+   if(node.matches('[data-face]'))apply(node);
+   node.querySelectorAll('[data-face]').forEach(apply)
+  }
+ }
+}).observe(document.body,{childList:true,subtree:true});
+}
+async function studyShelf(){
+ const box=$('#studyShelf'),owner=user,admin=owner.role==='admin'&&!owner.isSample;
+ try{
+ const rows=await Cloud.secure('study-list',{});
+ if(!box.isConnected||user!==owner)return;
+ const subjects=[...new Set(['English','Mathematics','Science','Social Studies',...rows.map(x=>x.subject)])].sort();
+ const opts=items=>items.map(v=>'<option>'+esc(v)+'</option>').join('');
+ const levels=['All classes','Nursery','P1','P2','P3','P4','P5','P6','P7'];
+ box.innerHTML=(admin?'<details class="panel pad"><summary><b>Upload study material</b></summary><form class="stack" id="studyUpload"><label>Title<input name="heading" maxlength="110" required></label><div class="grid2"><label>Subject<input name="subject" list="subjectsList" maxlength="60" required><datalist id="subjectsList">'+opts(subjects)+'</datalist></label><label>Class<select name="level">'+opts(levels)+'</select></label></div><label>PDF, JPG, PNG or text · up to 5 MB<input type="file" required accept=".pdf,.jpg,.jpeg,.png,.txt"></label><button class="btn primary">Upload</button></form></details>':'')+
+ '<div class="panel pad stack"><div class="grid2"><label>Subject<select id="shelfSubject"><option value="">All subjects</option>'+opts(subjects)+'</select></label><label>Class<select id="shelfLevel">'+opts(levels)+'</select></label></div><div id="shelfRows"></div></div>';
+ const subject=$('#shelfSubject'),level=$('#shelfLevel'),list=$('#shelfRows');
+ function draw(){
+  list.innerHTML=subjects.filter(s=>!subject.value||subject.value===s).map(s=>{
+   const matches=rows.filter(x=>x.subject===s&&(!level.selectedIndex||x.level===level.value||x.level===levels[0]));
+   return '<h3>'+esc(s)+'</h3>'+(matches.map(x=>'<div class="bar between" style="padding:12px 0;border-bottom:1px solid #ddd"><div><b>'+esc(x.title)+'</b><br><small>'+esc(x.level)+' · '+esc(x.ext.toUpperCase())+' · '+Math.ceil(x.size/1024)+' KB</small></div><div class="bar">'+['View',...(admin?['Download','Remove']:[])].map(label=>'<button class="btn small" data-file="'+x.id+'">'+label+'</button>').join('')+'</div></div>').join('')||'<p class="muted">No materials yet.</p>')
+  }).join('')
+ }
+ subject.onchange=level.onchange=draw;draw();
+ list.onclick=async e=>{
+  const btn=e.target.closest('[data-file]');if(!btn||btn.disabled||user!==owner)return;
+  const x=rows.find(r=>r.id===btn.dataset.file),cmd=btn.textContent;
+  if(cmd==='Remove')return confirmDo('Remove study material?',x.title,async()=>{try{await Cloud.secure('study-remove',{id:x.id});if(box.isConnected){closeModal();go('materials')}}catch(e){toast(e.message)}},'Remove',true);
+  btn.disabled=true;
+  try{
+   const bytes=Uint8Array.from(atob(await Cloud.secure('study-read',{id:x.id})),c=>c.charCodeAt(0));
+   if(user!==owner||!box.isConnected)return;
+   const blob=new Blob([bytes],{type:({pdf:'application/pdf',jpg:'image/jpeg',png:'image/png',txt:'text/plain'})[x.ext]});
+   if(admin&&cmd==='Download')return download(x.title+'.'+x.ext,blob);
+   const url=URL.createObjectURL(blob);
+   modal(x.title,'<div class="stack"><a class="btn" target="_blank" rel="noopener" href="'+url+'">Open in new tab</a>'+(x.ext==='pdf'?'<iframe title="Study PDF" style="width:100%;height:62vh;border:0" src="'+url+'"></iframe>':x.ext==='txt'?'<pre style="white-space:pre-wrap">'+esc(new TextDecoder().decode(bytes))+'</pre>':'<img alt="Study material" style="max-width:100%" src="'+url+'">')+'</div>',true);
+   $('#dialog').addEventListener('close',()=>URL.revokeObjectURL(url),{once:true})
+  }catch(err){toast(err.message)}finally{btn.disabled=false}
+ };
+ if(admin)$('#studyUpload').onsubmit=async e=>{
+  e.preventDefault();const f=e.target,b=f.querySelector('button'),file=f.querySelector('[type=file]').files[0];
+  if(b.disabled||owner!==user)return;
+  b.disabled=true;
+  try{
+   const ext=file.name.toLowerCase().split('.').pop().replace(/^jpeg$/,'jpg');
+   if(!file.size||file.size>5242880||!['jpg','png','txt','pdf'].includes(ext))throw Error('Select a PDF, JPG, PNG or text file up to 5 MB.');
+   const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=()=>reject(Error('Cannot read file.'));reader.readAsDataURL(file)});
+   if(owner!==user||!f.isConnected)return;
+   const name=f.elements.subject.value.trim();
+   await Cloud.secure('study-add',{title:f.elements.heading.value.trim(),level:f.elements.level.value,subject:subjects.find(s=>s.toLowerCase()===name.toLowerCase())||name,ext,data});
+   if(box.isConnected){go('materials');toast('Study material uploaded')}
+  }catch(err){toast(err.message)}finally{b.disabled=false}
+ };
+ }catch(e){box.textContent=e.message}
+}
 
 const schoolModulesReady=true;
