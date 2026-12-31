@@ -53,6 +53,8 @@ const chip = (name,c='blue',size=20)=>'<span class="chip '+c+'">'+icon(name,size
 function avatar(r){
  const kind=r?._hasPhoto&&(byId('students',r.id)===r?'students':byId('teachers',r.id)===r?'teachers':'');
  const a=String(r?.name||'?'),i=a.trim().split(/\s+/).map(x=>x[0]||'?').slice(0,2).join('').toUpperCase(),c=['purple','blue','green','rose','amber','cyan'][a.charCodeAt(0)%6];
+ if(r&&byId('teachers',r.id)===r&&!sampleRow(r)&&sees('teachers')&&!user.isSample)
+   return '<span class="avatar '+c+'" data-portrait="'+esc(r.id)+'" data-initials="'+esc(i)+'">'+esc(i)+'</span>';
  return /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(r?.photo||'')?'<img alt="" class="avatar" src="'+r.photo+'">':'<span class="avatar '+c+'" '+(kind?'data-kind="'+kind+'" data-face="'+esc(r.id)+'"':'')+'>'+esc(i)+'</span>';
 }
 const action=(key,label,ico='',cls='btn',attr='')=>'<button type="button" class="'+cls+'" data-act="'+esc(key)+'" '+attr+'>'+(ico?icon(ico):'')+esc(label)+'</button>';
@@ -314,7 +316,9 @@ async function commit(changes,message='Saved',keepDialog=false){
    const arr=next[kind], idx=arr.findIndex(r=>r.id===record.id);
    if(remove){if(idx>=0)arr.splice(idx,1)}else if(idx<0)arr.push(results[i]);else arr[idx]=results[i];
   });
-  scopeRows(next);if(!keepDialog)closeModal();render();if(message)toast(message);return true
+  scopeRows(next);
+  for(const change of clean)if(change.kind==='teachers'&&typeof StaffFaces!=='undefined')StaffFaces.changed(change.record.id);
+  if(!keepDialog)closeModal();render();if(message)toast(message);return true
  }catch(e){return commitError(e.message)}finally{busy=false;document.body.classList.remove('saving')}
 }
 const save=(kind,record,message)=>commit([{kind,record}],message);
@@ -1360,6 +1364,7 @@ function loginScreen(message=''){
 function logOut(message=''){
  if(ending)return;
  starChat.reset();
+ if(typeof StaffFaces!=='undefined')StaffFaces.reset();
  ending=true;
  const wasCloud=mode==='cloud';mode='';db=blank();loadedRows=null;includeSamples=true;user=null;rights=[];readable=[];listView={};chartDay='';seenNotices=[];routeParams={};route='home';
  closeModal();closeMenu();for(const d of document.querySelectorAll('dialog[open]'))d.close('cancel');

@@ -668,6 +668,7 @@ const study = (() => {
     const grid=table(headers,rows.map((fields,i)=>{
       const c=classes[i],cells=fields.map(esc);
       if(edit)cells[3]='<div class="assignment"><select aria-label="Class teacher for '+esc(c.name)+'" data-class-teacher="'+esc(c.id)+'">'+teacherOptions(c)+'</select><small role="status"></small></div>';
+      if(edit||c.teacherId)cells[3]='<div class="bar"><span data-assigned-face>'+teacherChip(c.teacherId)+'</span>'+cells[3]+'</div>';
       return row(cells);
     }));
     return section('Class teachers',examInfo('The assigned class teacher can mark learner attendance and print class reports. Subject permissions are managed separately under Settings.')+
@@ -1606,7 +1607,7 @@ const study = (() => {
      return '<td>'+(x?edit(x):interactive&&write&&!draft?'<button type="button" data-fill="'+i+','+d+','+layout.indexOf(b)+'" aria-label="Add '+esc(c.name)+' '+day+' '+b.start+'">+ Add</button>':'—')+'</td>'
     }).join('')+'</tr>').join('')).join('')+'</tbody></table></div><h3>Subject periods per week</h3>'+
     classes.map(c=>'<div><strong>'+esc(c.name)+'</strong> &nbsp; '+subjectsFor(c).map(codeOf).map(k=>esc(k)+' ('+weekly.filter(x=>x.classId===c.id&&codeOf(x.subject)===k).length+')').join(' · ')+'</div>').join('')+
-    (staffView?'<h3>Teacher periods per week · all classes</h3><div>'+staff.map(t=>esc(t.name)+' ('+rows.filter(x=>!x.date&&x.teacherId===t.id).length+')').join(' · ')+'</div>':'')+
+    (staffView?'<h3>Teacher periods per week · all classes</h3><div>'+staff.map(t=>(interactive?teacherChip(t.id):'')+esc(t.name)+' ('+rows.filter(x=>!x.date&&x.teacherId===t.id).length+')').join(' · ')+'</div>':'')+
     (extra.length?'<h3>Other times and exams</h3>'+extra.map(x=>'<div>'+esc([name(x.classId),x.date||x.day,x.start+'–'+x.end].join(' · '))+' '+edit(x)+'</div>').join(''):'')
    }
    function draw(){
@@ -1681,7 +1682,7 @@ const study = (() => {
     const rows=entries.map(x=>row([
       '<b>'+esc(x.day)+'</b>'+(x.date?'<div class="muted small">'+esc(fmtDate(x.date))+'</div>':''),
       esc(x.start+' – '+x.end),`<div class="bar">${badge(x.subject,x.date?'amber':'blue')}${x.date?'Exam':''}</div>`,
-      esc(className(x.classId)),...(withStaff?[esc(teacherName(x.teacherId))]:[]),esc(x.room),write?editBtns('slot',x.id):''
+      esc(className(x.classId)),...(withStaff?[teacherChip(x.teacherId)+esc(teacherName(x.teacherId))]:[]),esc(x.room),write?editBtns('slot',x.id):''
     ]));
     const buttons=(output?exports():'')+(write?action('slot','Add period','Plus','primary'):'');
     const message=!write?'No periods for this selection.':!availableClasses().length?'Add a class to create a schedule.':!staff.length?'Add an active teacher to create a schedule.':'No periods for this selection.';
@@ -3995,6 +3996,7 @@ function recordTable(){
  const rows=data.slice(start,start+pageSize).map(r=>{
   const target=k+':'+r.id;
   const values=fields.map((f,i)=>{const v=valueOf(k,r,f);
+   if(f==='teacherId'&&k==='classes')return '<td data-label="Class teacher">'+teacherChip(r.teacherId)+esc(v||'—')+'</td>';
    return '<td data-label="'+esc(labelOf(k,f))+'">'+(i===0?'<button class="person" data-act="view:'+esc(target)+'">'+(['students','teachers','admissions','parents'].includes(k)?avatar(r):'')+esc(v)+'</button>':['status','reorder','condition'].includes(f)?statusTag(v):'<span class="celltext">'+esc(v===''?'—':v)+'</span>')+'</td>'
   });
   const writable=campusCanEdit(k,r);
@@ -4010,7 +4012,7 @@ function exportList(excel=false){
    ...rows.map(r=>fields.map(f=>valueOf(k,r,f)))])
 }
 
-// Portraits are fetched only by the person's explicit choice in a record.
+// Portraits use session memory and never enter the persistent app cache.
 const pendingPortraits=new WeakMap();
 function hasPortrait(k,r){
  return !!r?.id && (k==='students'||k==='teachers') && (r._hasPhoto===true||!!r.photo) && sees(k);
@@ -4033,7 +4035,8 @@ function connectPortrait(k,r){
   button.disabled=true;slot.textContent='Loading photo…';
   try{
    let data=r.photo;
-   if(!data){
+   if(k==='teachers'&&!sampleRow(r))data=await StaffFaces.get(r.id);
+   if(!data&&(k!=='teachers'||sampleRow(r))){
     if(navigator.onLine===false)throw Error('Reconnect to view this photo.');
     let pending=pendingPortraits.get(r);
     if(!pending){
@@ -4046,7 +4049,7 @@ function connectPortrait(k,r){
    if(typeof data!=='string'||data.length>750000||!/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(data))
     throw Error('Photo unavailable. Refresh the record and try again.');
    // Non-enumerable keeps an unchanged cached image out of ordinary edit payloads.
-   Object.defineProperty(r,'photo',{value:data,writable:true,configurable:true,enumerable:false});
+   if(k!=='teachers'||sampleRow(r))Object.defineProperty(r,'photo',{value:data,writable:true,configurable:true,enumerable:false});
    const img=document.createElement('img');
    img.alt='Photo of '+r.name;img.style.cssText='display:block;max-width:min(180px,55vw);max-height:210px;border-radius:12px;object-fit:contain';
    img.onerror=()=>{if(current()&&img.isConnected){slot.textContent='This photo could not be displayed.';button.setAttribute('aria-expanded','false');button.textContent='Show photo'}};
@@ -4057,8 +4060,8 @@ function connectPortrait(k,r){
 }
 // Re-encode only a new upload. Canvas draws the displayed orientation, preserves
 // the aspect ratio and leaves the source file and its identifying metadata behind.
-async function preparePortrait(file,documentScan=false){
- const limit=documentScan?348000:32*1024;
+async function preparePortrait(file,documentScan=false,teacherPhoto=false){
+ const limit=documentScan?348000:teacherPhoto?12*1024:32*1024;
  if(!file?.size||file.size>8*1024*1024||!['image/jpeg','image/webp','image/png'].includes(file.type))
   throw Error('Choose a JPG, WebP or PNG of 8 MB or less.');
  const invalid='This photo could not be read. Choose a valid JPG, WebP or PNG.';
@@ -4075,7 +4078,7 @@ async function preparePortrait(file,documentScan=false){
   if(w*h>24000000||Math.max(w,h)>10000)throw Error('Choose a smaller photo of up to 24 megapixels.');
   const ctx=canvas.getContext('2d',{alpha:false});
   if(!ctx)throw Error('This browser cannot resize photos. Try another browser.');
-  for(const [edge,quality] of documentScan?[[1800,.86],[1550,.78],[1350,.73],[1100,.68],[800,.64]]:[[320,.84],[320,.71],[280,.69],[224,.65],[160,.6]]){
+  for(const [edge,quality] of documentScan?[[1800,.86],[1550,.78],[1350,.73],[1100,.68],[800,.64]]:teacherPhoto?[[256,.78],[232,.71],[208,.67],[180,.6],[144,.54],[112,.48]]:[[320,.84],[320,.71],[280,.69],[224,.65],[160,.6]]){
    const scale=Math.min(1,edge/Math.max(w,h));
    canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));
    ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
@@ -4119,7 +4122,12 @@ function connectAssignments(form){
    el.nextElementSibling.textContent=!el.value||sampleRow(c)?'':accessError?'Check account access in Settings.':!access?'Checking class access…':!link?'Link an active teacher account in Settings.':!link.classes?.includes(c.id)?'Grant this class in Settings → Manage access.':'';
   }
  }
- form.onchange=update;
+ form.onchange=e=>{
+  const select=e?.target;
+  const face=select?.closest?.('.assignment')?.previousElementSibling;
+  if(face?.hasAttribute('data-assigned-face'))face.innerHTML=teacherChip(select.value);
+  update()
+ };
  form.onsubmit=async e=>{
   e.preventDefault();
   if(owner!==user||!canAssignTeacher()||busy||!form.isConnected)return;
@@ -4153,7 +4161,7 @@ function inputFields(k,r){
    html='<select '+attr+'>'+((t.startsWith('@')||!req||(k==='students'&&['gender','category'].includes(f)))?'<option value="">Select '+esc(l.toLowerCase())+'</option>':'')+options(list,val)+'</select>'
   }else if(t==='memo')html='<textarea '+attr+'maxlength="3500">'+esc(val)+'</textarea>';
   else if(t==='photo')return '<div class="full stack"><label>Photo<input type="file" name="photo" accept="image/jpeg,image/png,image/webp" aria-describedby="photoSize"></label>'+
-   '<span id="photoSize" class="muted small">JPG, WebP or PNG up to 8 MB. New photos are resized on this device to 32 KB or less.</span>'+
+   '<span id="photoSize" class="muted small">JPG, WebP or PNG up to 8 MB. New photos are resized on this device to '+(k==='teachers'?12:32)+' KB or less.</span>'+
    (hasPortrait(k,r)?'<div class="bar">'+portraitSlot(k,r)+'<label><input name="clearPhoto" type="checkbox">Remove photo</label></div>':'')+'</div>';
   else html='<input '+attr+' type="'+(t==='year'||t==='int'?'number':t)+'" value="'+esc(val)+'" '+(t==='int'?'min="'+(['minimum','amount','quantity','entitlement','extra','used','discarded'].includes(f)?0:1)+'" max="99999999999" step="1"':t==='year'?'min="2000" max="2100"':['payCode','lin'].includes(f)?'maxlength="80"':f==='levelName'?'maxlength="90"':f==='stream'?'maxlength="60"':f==='dob'||(f==='date'&&['students','admissions','teachers'].includes(k))?'max="'+today()+'"':'maxlength="180"')+'>';
   return '<label '+(t==='memo'?'class="full"':'')+'><span>'+esc(l)+(req?' <em>*</em>':'')+'</span>'+html+'</label>'
@@ -4389,7 +4397,7 @@ function editRecord(k,id,prefill={},application=null){
       if(saveButton.disabled)return;
       const previous=saveButton.innerHTML;
       saveButton.disabled=true;saveButton.textContent='Preparing photo…';
-      try{item.photo=await preparePortrait(val)}
+      try{item.photo=await preparePortrait(val,false,k==='teachers')}
       catch(err){if(form.isConnected&&user===owner)toast(err.message);return}
       finally{saveButton.innerHTML=previous;saveButton.disabled=false}
       if(!form.isConnected||owner!==user||!can(k))return;
@@ -5659,6 +5667,100 @@ const Promotions = (() => {
 })();
 // End of school promotions
 
+// Only visible staff portraits are checked. Keep bytes off disk and out of record edits.
+const StaffFaces=(()=>{
+ const visible=new Set(),cache=new Map(),ttl=120000;
+ let session='',timer,active=null,generation=0;
+ function reset(){
+  session='';cache.clear();visible.clear();clearTimeout(timer);generation++;active=null
+ }
+ function current(){
+  if(!user||mode!=='cloud'||user.isSample||!sees('teachers'))return false;
+  const key=user.id+'/'+user.role;
+  if(session!==key){cache.clear();generation++;active=null;session=key}
+  return true
+ }
+ function draw(el){
+  const item=cache.get(el.dataset.portrait);
+  if(!item||!el.isConnected)return;
+  if(item.photo){
+   if(el.firstElementChild?.getAttribute('src')===item.photo)return;
+   const img=document.createElement('img');img.alt='';img.src=item.photo;
+   el.replaceChildren(img)
+  }else el.textContent=el.dataset.initials
+ }
+ async function fetchBatch(ids){
+  const version=generation;
+  const req=Object.fromEntries(ids.map(id=>[id,cache.get(id)?.tag||'']));
+  const result=await Cloud.secure('teacher-portraits',req);
+  if(!current()||version!==generation)return;
+  for(const id of ids){
+   const value=Object.hasOwn(result,id)?result[id]:undefined;
+   let photo='',tag='';
+   if(value===undefined){photo=cache.get(id)?.photo||'';tag=cache.get(id)?.tag||''}
+   else if(Array.isArray(value)&&typeof value[1]==='string'&&/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(value[1])){
+    [tag,photo]=value
+   }
+   cache.set(id,{photo,tag,at:Date.now()})
+  }
+  for(const el of visible)if(ids.includes(el.dataset.portrait))draw(el)
+ }
+ async function load(ids,force=false){
+  if(!current()||!ids.length)return;
+  const key=session;
+  while(active)await active;
+  if(!current()||key!==session)return;
+  const due=[...new Set(ids)].filter(id=>byId('teachers',id)&&(force||Date.now()-(cache.get(id)?.at||0)>ttl));
+  if(!due.length)return;
+  const job=(async()=>{while(due.length&&session===key)await fetchBatch(due.splice(0,24))})();
+  active=job;
+  try{await job}finally{if(active===job)active=null}
+ }
+ function refresh(){
+  if(document.hidden||!current())return;
+  const ids=[];
+  for(const el of visible){
+   if(!el.isConnected)visible.delete(el);
+   else ids.push(el.dataset.portrait)
+  }
+  load(ids).catch(()=>{})
+ }
+ function schedule(){clearTimeout(timer);timer=setTimeout(refresh,50)}
+ function show(el){
+  if(!current())return;
+  visible.add(el);draw(el);schedule()
+ }
+ const observer=typeof IntersectionObserver==='undefined'?null:new IntersectionObserver(entries=>{
+  for(const e of entries)if(e.isIntersecting)show(e.target);else visible.delete(e.target)
+ });
+ new MutationObserver(records=>{
+  for(const r of records)for(const [nodes,add] of [[r.removedNodes,false],[r.addedNodes,true]])for(const node of nodes){
+   if(node.nodeType!==1)continue;
+   const visit=el=>{
+    if(!add){observer?.unobserve(el);visible.delete(el)}
+    else if(observer)observer.observe(el);else show(el)
+   };
+   if(node.matches('[data-portrait]'))visit(node);
+   node.querySelectorAll('[data-portrait]').forEach(visit)
+  }
+ }).observe(document.body,{childList:true,subtree:true});
+ document.addEventListener('visibilitychange',refresh);
+ setInterval(refresh,30000);
+ return {reset,async get(id,force=false){await load([id],force);return cache.get(id)?.photo||''},
+  changed(id,photo,tag){
+   generation++;
+   if(typeof tag==='string'&&typeof photo==='string'&&current()){
+    cache.set(id,{photo,tag,at:Date.now()});
+    for(const el of visible)if(el.dataset.portrait===id)draw(el)
+   }else cache.delete(id);
+   schedule()
+  }}
+})();
+function teacherChip(id){
+ const t=sees('teachers')&&byId('teachers',id);
+ return t?'<span class="teacherChip">'+avatar(t)+'</span>':''
+}
+
 const Cards=(()=>{
  const cache=new WeakMap();
  function read(owner){
@@ -5667,7 +5769,12 @@ const Cards=(()=>{
  }
  function paint(){
   const owner=user,el=$('.account .avatar');
-  if(el)read(owner).then(c=>{if(owner===user&&el.isConnected&&c.photo)el.outerHTML=avatar({...owner,photo:c.photo})}).catch(()=>{});
+  if(el)read(owner).then(c=>{
+   if(owner!==user||!el.isConnected)return;
+   const t=c.teacherId&&byId('teachers',c.teacherId);
+   if(t)el.outerHTML=avatar(t);
+   else if(c.photo)el.outerHTML=avatar({...owner,photo:c.photo})
+  }).catch(()=>{});
  }
  async function edit(){
   const owner=user;
@@ -5677,14 +5784,16 @@ const Cards=(()=>{
    cache.delete(owner);
    const c=await read(owner);
    if(user!==owner||!slot.isConnected)return;
-   modal('My account','<form class="stack" id="cardForm"><div class="bar"><div id="facePreview">'+avatar({...owner,photo:c.photo})+'</div><strong>'+esc(owner.name)+'</strong></div><label>New profile photo<input type="file" accept="image/png,image/jpeg,image/webp"></label><small>JPG, PNG or WebP up to 8 MB</small>'+(c.photo?'<label><input type="checkbox" name="clear"> Remove photo</label>':'')+'<label>Contact phone<input name="phone" type="tel" maxlength="24" value="'+esc(c.phone||'')+'"></label><label>Contact email<input type="email" name="mail" maxlength="150" value="'+esc(c.email||'')+'"></label><p class="muted small">The school administrator can see these contacts. Your sign-in details and official register stay unchanged.</p>'+footer('Save profile')+'</form>');
+   if(c.teacherId)c.photo=await StaffFaces.get(c.teacherId,true);
+   if(user!==owner||!slot.isConnected)return;
+   modal('My account','<form class="stack" id="cardForm"><div class="bar"><div id="facePreview">'+avatar({...owner,photo:c.photo})+'</div><strong>'+esc(owner.name)+'</strong></div><label>New profile photo<input type="file" accept="image/png,image/jpeg,image/webp"></label><small>JPG, PNG or WebP up to 8 MB</small>'+(c.teacherId?'<p class="muted small">Your new photo is compressed to 12 KB or less and shown to people who can view your staff profile.</p>':owner.role==='teacher'?'<p class="muted small">This photo is private until an administrator links your sign-in email to one active teacher record and you upload again.</p>':'')+''+(c.photo?'<label><input type="checkbox" name="clear"> Remove photo</label>':'')+'<label>Contact phone<input name="phone" type="tel" maxlength="24" value="'+esc(c.phone||'')+'"></label><label>Contact email<input type="email" name="mail" maxlength="150" value="'+esc(c.email||'')+'"></label><p class="muted small">The school administrator can see these contacts. Your sign-in and official contact details stay unchanged.</p>'+footer('Save profile')+'</form>');
    const form=$('#cardForm'),file=form.querySelector('[type=file]'),save=form.querySelector('[type=submit]');
    let photo=c.photo||'';
    file.onchange=async()=>{
     if(!file.files.length)return;
     save.disabled=file.disabled=true;
     try{
-     photo=await preparePortrait(file.files[0]);
+     photo=await preparePortrait(file.files[0],false,owner.role==='teacher');
      if(form.isConnected){if(form.elements.clear)form.elements.clear.checked=false;$('#facePreview').innerHTML=avatar({...owner,photo})}
     }catch(e){file.value='';toast(e.message)}finally{save.disabled=file.disabled=false}
    };
@@ -5693,8 +5802,17 @@ const Cards=(()=>{
     save.disabled=true;
     try{
      const data={phone:form.elements.phone.value.trim(),email:form.elements.mail.value.trim(),photo:form.elements.clear?.checked?'':photo,rev:c.rev||0};
-     data.rev=await Cloud.secure('card-save',data);
+     const payload={...data};
+     if(c.teacherId){
+      payload.teacherId=c.teacherId;payload.portraitRev=c.portraitRev;
+      if(data.photo===(c.photo||''))delete payload.photo;
+      data.teacherId=c.teacherId
+     }
+     const saved=await Cloud.secure('card-save',payload);
      if(owner!==user)return;
+     data.rev=saved?.rev??saved;
+     if(c.teacherId&&Object.hasOwn(payload,'photo'))StaffFaces.changed(c.teacherId,data.photo,saved?.tag);
+     if(c.teacherId)delete data.photo;
      cache.set(owner,Promise.resolve(data));
      if(form.isConnected){closeModal();render();toast('Profile saved')}
     }catch(e){toast(e.message)}finally{save.disabled=false}

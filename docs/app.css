@@ -1146,3 +1146,8 @@ button.calendarDay{cursor:pointer}
 .calendarDay em{font-style:normal}
 .nextPeriod{background:#fff5df;border-left:4px solid #c69435;border-radius:9px;padding:12px;color:#651532;line-height:1.6}
 @media(max-width:800px){.calendarDay{padding:4px 2px;align-items:center;min-height:63px}.calendarDay em,.calendarDay small{display:none}.periodMonth{gap:2px}.periodMonth strong{font-size:10px}#upperBoard .bar{flex-wrap:wrap}}
+.avatar[data-portrait]{overflow:hidden}
+.avatar[data-portrait]>img{display:block;width:100%;height:100%;object-fit:cover;border-radius:inherit}
+.teacherChip{display:inline-flex;margin-right:6px;vertical-align:middle}
+.teacherChip .avatar{width:28px;height:28px;font-size:11px}
+@media print{.teacherChip{display:none}}
